@@ -36,6 +36,7 @@ function App() {
   const [staffChoices,setStaffChoices] = useState([]);
   const [staffProfiles,setStaffProfiles] = useState([]);
   const [expandedCategory,setExpandedCategory] = useState(null);
+  const [cashDate,setCashDate] = useState(new Date().toLocaleDateString("en-CA"));
   const [selectedTable,setSelectedTable] = useState(null);
   const [selectedOrder,setSelectedOrder] = useState(null);
   const [cart,setCart] = useState([]);
@@ -114,6 +115,12 @@ function App() {
   const paid = currentOrder ? payments.filter(p=>p.order_id===currentOrder.id).reduce((s,p)=>s+Number(p.amount),0) : 0;
   const due = Math.max(0,total-paid);
   const categoryProducts = useMemo(()=>products.filter(p=>(category==="all"||p.category_id===category)&&p.name.toLowerCase().includes(search.toLowerCase())),[products,category,search]);
+  const cartQty = id => cart.find(x=>x.id===id)?.quantity||0;
+  const localDayRange = date => {const [y,mo,d]=date.split("-").map(Number);return [new Date(y,mo-1,d),new Date(y,mo-1,d+1)];};
+  const [cashStart,cashEnd]=localDayRange(cashDate);
+  const dayPayments=payments.filter(p=>new Date(p.paid_at)>=cashStart&&new Date(p.paid_at)<cashEnd);
+  const cashTotal=dayPayments.reduce((s,p)=>s+Number(p.amount),0);
+  const cashByMethod={cash:dayPayments.filter(p=>p.method==="cash").reduce((s,p)=>s+Number(p.amount),0),card:dayPayments.filter(p=>p.method==="card").reduce((s,p)=>s+Number(p.amount),0),other:dayPayments.filter(p=>!["cash","card"].includes(p.method)).reduce((s,p)=>s+Number(p.amount),0)};
 
   const signIn = async e => {
     e.preventDefault();setAuthError("");
@@ -193,6 +200,12 @@ function App() {
     const {error}=await supabase.from("order_items").update({kitchen_status:status}).eq("id",item.id);
     if(error)setNotice(error.message);else await refresh();
   };
+  const completeKitchenOrder=async(orderId)=>{
+    const pending=items.filter(i=>i.order_id===orderId&&i.sent_at&&!["ready","served","cancelled"].includes(i.kitchen_status));
+    if(!pending.length)return;
+    const {error}=await supabase.from("order_items").update({kitchen_status:"ready"}).in("id",pending.map(i=>i.id));
+    if(error)setNotice(error.message);else{setNotice("Comanda completata e rimossa dalla preparazione.");await refresh();}
+  };
   const saveStaff=async()=>{
     const payload={display_name:draft.display_name?.trim(),role:draft.role||"waiter",is_active:draft.is_active!==false};
     const query=modal==="staff-edit"?supabase.from("staff_profiles").update(payload).eq("id",draft.id):supabase.from("staff_profiles").insert({...payload,restaurant_id:restaurantId,created_by:session.user.id});
@@ -258,10 +271,10 @@ function App() {
   const nav = profile.role==="kitchen"
     ? [{id:"kitchen",label:"Cucina",icon:ChefHat}]
     : profile.role==="waiter"
-      ? [{id:"tables",label:"Tavoli e ordini",icon:Utensils}]
+      ? [{id:"tables",label:"Tavoli",icon:Utensils},{id:"menu",label:"Menu",icon:ReceiptText}]
       : profile.role==="cashier"
-        ? [{id:"tables",label:"Cassa e tavoli",icon:Wallet},{id:"menu",label:"Menu",icon:Utensils}]
-        : [{id:"tables",label:"Tavoli e ordini",icon:LayoutDashboard},{id:"kitchen",label:"Cucina",icon:ChefHat},{id:"menu",label:"Menu",icon:Utensils},{id:"staff",label:"Staff",icon:Users}];
+        ? [{id:"tables",label:"Tavoli",icon:Wallet},{id:"menu",label:"Menu",icon:Utensils},{id:"cash",label:"Incassi",icon:CircleDollarSign}]
+        : [{id:"tables",label:"Tavoli",icon:LayoutDashboard},{id:"kitchen",label:"Cucina",icon:ChefHat},{id:"menu",label:"Menu",icon:Utensils},{id:"cash",label:"Incassi",icon:CircleDollarSign},{id:"staff",label:"Staff",icon:Users}];
 
   return <div className="app-shell">
     <aside className="sidebar"><div className="brand"><div className="brand-mark small">I</div><div><b>ImpastoDesk</b><span>GESTIONALE</span></div></div>
@@ -270,7 +283,7 @@ function App() {
       <div className="sidebar-bottom"><div className="user-chip"><div className="avatar">{(profile.display_name||"U").slice(0,1).toUpperCase()}</div><div><b>{profile.display_name||session.user.email}</b><span>{roleNames[profile.role]}</span></div></div><button className="nav-item" onClick={logout}><LogOut size={18}/>Esci</button></div>
     </aside>
     <main className="main">
-      <header className="topbar"><div><div className="eyebrow">IMPASTO · GESTIONE RISTORANTE</div><h2>{active==="tables"?"Tavoli e ordini":active==="kitchen"?"Pass cucina":"Gestione menu"}</h2></div><div className="top-actions"><span className="live-pill"><i/> Sincronizzato</span><button className="icon-btn" onClick={refresh} title="Aggiorna"><RefreshCw size={17}/></button><div className="avatar">{(profile.display_name||"U").slice(0,1).toUpperCase()}</div></div></header>
+      <header className="topbar"><div><div className="eyebrow">IMPASTO · GESTIONE RISTORANTE</div><h2>{active==="tables"?"Tavoli e ordini":active==="kitchen"?"Pass cucina":active==="cash"?"Riepilogo incassi":active==="staff"?"Gestione staff":"Menu e ordinazioni"}</h2></div><div className="top-actions"><span className="live-pill"><i/> Sincronizzato</span><button className="icon-btn" onClick={refresh} title="Aggiorna"><RefreshCw size={17}/></button><div className="avatar">{(profile.display_name||"U").slice(0,1).toUpperCase()}</div></div></header>
       {notice&&<div className="notice" onClick={()=>setNotice("")}>{notice}<button><X size={14}/></button></div>}
       {active==="tables"&&<div className="content-grid">
         <section className="panel tables-panel"><div className="section-head"><div><h3>{profile.role==="waiter"?"Seleziona un tavolo":"Situazione sala"}</h3><p className="muted">Seleziona un tavolo per aprire il conto e gestire le comande.</p></div><span className="count-chip">{tables.length} tavoli</span></div>
