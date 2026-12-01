@@ -60,8 +60,8 @@ function App() {
         const {data,error}=await supabase.rpc("staff_current");
         if(alive){
           setProfile(data||null);
-          if(!data){const list=await supabase.rpc("staff_list");setStaffChoices(list.data||[]);if(list.error)setAuthError(list.error.message);}
-          setAuthError(error?.message||"");
+          if(!data){const list=await supabase.rpc("staff_list");setStaffChoices(list.data||[]);setAuthError(list.error?.message||error?.message||"");}
+          else setAuthError(error?.message||"");
           setAuthLoading(false);
         }
       } else {
@@ -194,8 +194,8 @@ function App() {
     if(error)setNotice(error.message);else await refresh();
   };
   const saveStaff=async()=>{
-    const payload={restaurant_id:restaurantId,display_name:draft.display_name?.trim(),role:draft.role||"waiter",is_active:draft.is_active!==false};
-    const query=modal==="staff-edit"?supabase.from("staff_profiles").update(payload).eq("id",draft.id):supabase.from("staff_profiles").insert(payload);
+    const payload={display_name:draft.display_name?.trim(),role:draft.role||"waiter",is_active:draft.is_active!==false};
+    const query=modal==="staff-edit"?supabase.from("staff_profiles").update(payload).eq("id",draft.id):supabase.from("staff_profiles").insert({...payload,restaurant_id:restaurantId,created_by:session.user.id});
     const {error}=await query;
     if(error)setNotice(error.message);else{setModal(null);setDraft({});await refresh();}
   };
@@ -291,7 +291,7 @@ function App() {
         </section>
       </div>}
       {active==="staff"&&isAdmin&&<div className="panel menu-panel"><div className="section-head"><div><h3>Profili dello staff</h3><p className="muted">Solo l'amministratore può creare, modificare e disattivare gli accessi.</p></div><button className="primary" onClick={()=>{setDraft({role:"waiter",is_active:true});setModal("staff");}}><Plus size={15}/> Nuovo profilo</button></div><div className="staff-admin-list">{staffProfiles.map(person=><div className="staff-admin-row" key={person.id}><div><b>{person.display_name}</b><span>{person.role==="waiter"?"Cameriere":"Cucina"} · {person.is_active?"Attivo":"Disattivato"}</span></div><div className="inline-actions"><button className="icon-btn" onClick={()=>{setDraft({...person});setModal("staff-edit");}}><Pencil size={15}/></button>{person.is_active&&<button className="icon-btn danger-ghost" onClick={()=>deactivateStaff(person)}><Trash2 size={15}/></button>}</div></div>)}</div></div>}
-      {active==="menu"&&<div className="panel menu-panel"><div className="section-head"><div><h3>Menu digitale</h3><p className="muted">Categorie e prodotti sono modificabili. Le rimozioni li nascondono dal menu senza cancellare lo storico.</p></div><div className="inline-actions"><button className="secondary" onClick={()=>{setDraft({});setModal("category");}}><Plus size={15}/> Categoria</button><button className="primary" onClick={()=>{setDraft({category_id:categories[0]?.id||"",price:""});setModal("product");}}><Plus size={15}/> Prodotto</button></div></div>
+      {active==="menu"&&<div className="panel menu-panel"><div className="section-head"><div><h3>Menu digitale</h3><p className="muted">Categorie e prodotti sono modificabili. Le rimozioni li nascondono dal menu senza cancellare lo storico.</p></div>{isAdmin&&<div className="inline-actions"><button className="secondary" onClick={()=>{setDraft({});setModal("category");}}><Plus size={15}/> Categoria</button><button className="primary" onClick={()=>{setDraft({category_id:categories[0]?.id||"",price:""});setModal("product");}}><Plus size={15}/> Prodotto</button></div>}</div>
         <div className="menu-toolbar"><div className="searchbox"><Search size={16}/><input placeholder="Cerca un prodotto…" value={search} onChange={e=>setSearch(e.target.value)}/></div></div>
         <div className="category-accordion">{categories.map(cat=>{const list=products.filter(p=>p.category_id===cat.id&&p.name.toLowerCase().includes(search.toLowerCase()));const open=expandedCategory===cat.id;return <section className="category-section" key={cat.id}><button className="category-toggle" onClick={()=>setExpandedCategory(open?null:cat.id)}><span>{cat.name}</span><small>{list.length} prodotti</small><ChevronRight className={open?"turned":""} size={17}/></button>{open&&<div className="product-list">{list.map(p=><div className="product-row" key={p.id}><div className="product-symbol"><Utensils size={17}/></div><div className="product-info"><b>{p.name}</b><span>{p.description||cat.name}</span></div><b className="product-price">{money(p.price)}</b>{isAdmin&&<button className="icon-btn danger-ghost" onClick={()=>removeProduct(p)}><Trash2 size={16}/></button>}<div className="qty"><button onClick={()=>{if(!selectedTable){setNotice("Seleziona prima un tavolo nella schermata Tavoli.");return;}addToCart(p);setActive("tables");}}><Plus size={14}/></button></div></div>)}</div>}</section>})}{categories.length===0&&<div className="empty-inline">Nessuna categoria disponibile.</div>}</div>
         {profile.role!=="waiter"&&<div className="category-manage"><b>Categorie</b>{categories.map(c=><span className="category-manage-chip" key={c.id}>{c.name}<button onClick={()=>removeCategory(c)}><X size={12}/></button></span>)}</div>}
