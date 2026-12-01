@@ -36,7 +36,7 @@ function App() {
   const [staffChoices,setStaffChoices] = useState([]);
   const [staffProfiles,setStaffProfiles] = useState([]);
   const [expandedCategory,setExpandedCategory] = useState(null);
-  const [cashDate,setCashDate] = useState(new Date().toLocaleDateString("en-CA"));
+  const [cashDate,setCashDate] = useState(()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;});
   const [selectedTable,setSelectedTable] = useState(null);
   const [selectedOrder,setSelectedOrder] = useState(null);
   const [cart,setCart] = useState([]);
