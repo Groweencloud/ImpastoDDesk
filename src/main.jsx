@@ -33,6 +33,9 @@ function App() {
   const [orders,setOrders] = useState([]);
   const [items,setItems] = useState([]);
   const [payments,setPayments] = useState([]);
+  const [staffChoices,setStaffChoices] = useState([]);
+  const [staffProfiles,setStaffProfiles] = useState([]);
+  const [expandedCategory,setExpandedCategory] = useState(null);
   const [selectedTable,setSelectedTable] = useState(null);
   const [selectedOrder,setSelectedOrder] = useState(null);
   const [cart,setCart] = useState([]);
@@ -53,8 +56,18 @@ function App() {
     async function loadProfile(){
       setAuthLoading(true);
       if(!session){setProfile(null);setAuthLoading(false);return;}
-      const {data,error}=await supabase.from("profiles").select("*").eq("id",session.user.id).maybeSingle();
-      if(alive){setProfile(data||null);setAuthError(error?.message||"");if(!data){setDisplayName(session.user.user_metadata?.display_name||session.user.email?.split("@")[0]||"");setRequestedRole(session.user.user_metadata?.requested_role||"waiter");}setAuthLoading(false);}
+      if(session.user.is_anonymous){
+        const {data,error}=await supabase.rpc("staff_current");
+        if(alive){
+          setProfile(data||null);
+          if(!data){const list=await supabase.rpc("staff_list");setStaffChoices(list.data||[]);if(list.error)setAuthError(list.error.message);}
+          setAuthError(error?.message||"");
+          setAuthLoading(false);
+        }
+      } else {
+        const {data,error}=await supabase.from("profiles").select("*").eq("id",session.user.id).maybeSingle();
+        if(alive){setProfile(data||null);setAuthError(error?.message||"");setAuthLoading(false);}
+      }
     }
     loadProfile();
     return ()=>{alive=false;};
@@ -75,6 +88,7 @@ function App() {
     if(errors.length) setNotice(errors[0].error.message);
     setTables(t.data||[]);setCategories(c.data||[]);setProducts(p.data||[]);
     setOrders(o.data||[]);setItems(i.data||[]);setPayments(pay.data||[]);
+    if(profile.role==="admin"){const staff=await supabase.from("staff_profiles").select("*").eq("restaurant_id",restaurantId).order("display_name");setStaffProfiles(staff.data||[]);}
     setLoading(false);
   };
 
@@ -105,6 +119,17 @@ function App() {
     e.preventDefault();setAuthError("");
     const {error}=await supabase.auth.signInWithPassword({email,password});
     if(error)setAuthError(error.message);
+  };
+  const staffLogin = async () => {
+    setAuthError("");setAuthLoading(true);
+    const {error}=await supabase.auth.signInAnonymously();
+    if(error){setAuthError(error.message);setAuthLoading(false);}
+  };
+  const chooseStaff = async id => {
+    setAuthError("");
+    const {data,error}=await supabase.rpc("staff_select",{p_staff_profile_id:id});
+    if(error){setAuthError(error.message);return;}
+    setProfile(data);
   };
   const signUp = async e => {
     e.preventDefault();setAuthError("");setNotice("");
@@ -137,7 +162,7 @@ function App() {
     });
     if(error)setAuthError(error.message);else setProfile(data);
   };
-  const logout=()=>supabase.auth.signOut();
+  const logout=()=>{setProfile(null);setStaffChoices([]);supabase.auth.signOut();};
 
   const openTable = table => {
     setSelectedTable(table);setSelectedOrder(orderForTable(table.id)?.id||null);setCart([]);
@@ -152,14 +177,14 @@ function App() {
     if(!selectedTable||cart.length===0)return;
     setLoading(true);let order=currentOrder;
     if(!order){
-      const {data,error}=await supabase.from("orders").insert({restaurant_id:restaurantId,table_id:selectedTable.id,opened_by:session.user.id,status:"open"}).select().single();
+      const {data,error}=await supabase.from("orders").insert({restaurant_id:restaurantId,table_id:selectedTable.id,opened_by:session.user.id,opened_by_name:profile.display_name,status:"open"}).select().single();
       if(error?.code==="23505"){
         const existing=await supabase.from("orders").select("*").eq("restaurant_id",restaurantId).eq("table_id",selectedTable.id).in("status",["open","in_kitchen","ready","served"]).maybeSingle();
         if(existing.error||!existing.data){setNotice(error.message);setLoading(false);return;} order=existing.data;
       } else if(error){setNotice(error.message);setLoading(false);return;} else {order=data;}
       setSelectedOrder(order.id);
     }
-    const payload=cart.map(x=>({order_id:order.id,restaurant_id:restaurantId,menu_item_id:x.id,item_name:x.name,unit_price:x.price,quantity:x.quantity,notes:x.notes||"",sent_at:new Date().toISOString(),kitchen_status:"pending"}));
+    const payload=cart.map(x=>({order_id:order.id,restaurant_id:restaurantId,menu_item_id:x.id,item_name:x.name,unit_price:x.price,quantity:x.quantity,notes:x.notes||"",sent_at:new Date().toISOString(),kitchen_status:"pending",added_by_name:profile.display_name}));
     const {error}=await supabase.from("order_items").insert(payload);
     if(error)setNotice(error.message);else {setCart([]);setNotice("Comanda inviata in cucina.");await refresh();}
     setLoading(false);
@@ -167,6 +192,34 @@ function App() {
   const updateKitchen=async(item,status)=>{
     const {error}=await supabase.from("order_items").update({kitchen_status:status}).eq("id",item.id);
     if(error)setNotice(error.message);else await refresh();
+  };
+  const saveStaff=async()=>{
+    const payload={restaurant_id:restaurantId,display_name:draft.display_name?.trim(),role:draft.role||"waiter",is_active:draft.is_active!==false};
+    const query=modal==="staff-edit"?supabase.from("staff_profiles").update(payload).eq("id",draft.id):supabase.from("staff_profiles").insert(payload);
+    const {error}=await query;
+    if(error)setNotice(error.message);else{setModal(null);setDraft({});await refresh();}
+  };
+  const deactivateStaff=async person=>{
+    if(!confirm(`Disattivare il profilo di ${person.display_name}?`))return;
+    const {error}=await supabase.from("staff_profiles").update({is_active:false}).eq("id",person.id);
+    if(error)setNotice(error.message);else await refresh();
+  };
+  const saveTable=async()=>{
+    const payload={restaurant_id:restaurantId,table_number:Number(draft.table_number),seats:Number(draft.seats||4),is_active:true};
+    const query=modal==="table-edit"?supabase.from("dining_tables").update(payload).eq("id",draft.id):supabase.from("dining_tables").insert(payload);
+    const {error}=await query;if(error)setNotice(error.message);else{setModal(null);setDraft({});await refresh();}
+  };
+  const deactivateTable=async table=>{
+    if(orderForTable(table.id)){setNotice("Non puoi disattivare un tavolo con una comanda aperta.");return;}
+    if(!confirm(`Disattivare il tavolo ${table.table_number}?`))return;
+    const {error}=await supabase.from("dining_tables").update({is_active:false}).eq("id",table.id);
+    if(error)setNotice(error.message);else await refresh();
+  };
+  const editItemQty=async(item,delta)=>{
+    const next=item.quantity+delta;
+    if(next<=0){const {error}=await supabase.from("order_items").update({kitchen_status:"cancelled"}).eq("id",item.id);if(error)setNotice(error.message);}
+    else {const {error}=await supabase.from("order_items").update({quantity:next}).eq("id",item.id);if(error)setNotice(error.message);}
+    await refresh();
   };
   const addMenuItem=async()=>{
     const payload={restaurant_id:restaurantId,category_id:draft.category_id||null,name:draft.name,description:draft.description||"",price:Number(draft.price||0),sort_order:products.length};
@@ -198,14 +251,8 @@ function App() {
 
   if(!supabaseUrl||!supabaseKey||!restaurantId)return <SetupMissing/>;
   if(authLoading)return <div className="center-screen"><div className="loader"/><span>Caricamento ImpastoDesk…</span></div>;
-  if(!session)return <div className="auth-wrap"><div className="auth-card"><div className="brand-mark">I</div><div className="eyebrow">GESTIONALE RISTORANTE</div><h1>ImpastoDesk</h1><p className="muted">Ordini, tavoli e cucina. Tutto sincronizzato.</p><form onSubmit={authMode==="login"?signIn:signUp} className="stack">
-    {authMode==="signup"&&<><label>Nome e cognome<input value={displayName} onChange={e=>setDisplayName(e.target.value)} required placeholder="Il tuo nome"/></label><label>Ruolo richiesto<select value={requestedRole} onChange={e=>setRequestedRole(e.target.value)}><option value="waiter">Cameriere</option><option value="kitchen">Cuoco / Cucina</option><option value="cashier">Cassa</option></select></label><p className="tiny muted" style={{margin:0}}>Il primo account del ristorante diventa automaticamente amministratore. Gli account successivi entrano con il ruolo scelto.</p></>}
-    <label>Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="nome@ristorante.it"/></label>
-    <label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required minLength="6" placeholder="Almeno 6 caratteri"/></label>
-    {authError&&<div className="error">{authError}</div>}{notice&&<div className="success">{notice}</div>}
-    <button className="primary full" type="submit">{authMode==="login"?"Accedi":"Crea account"}</button>
-  </form><button className="text-button" onClick={()=>{setAuthMode(authMode==="login"?"signup":"login");setAuthError("");setNotice("");}}>{authMode==="login"?"Non hai un account? Registrati":"Hai già un account? Accedi"}</button><p className="tiny muted">Per registrarsi, ogni membro dello staff deve usare la propria email e confermarla.</p></div></div>;
-  if(!profile)return <div className="auth-wrap"><div className="auth-card"><div className="brand-mark">I</div><h1>Completa il profilo</h1><p className="muted">Conferma il tuo nome e scegli il ruolo. Il primo profilo del ristorante viene promosso automaticamente ad amministratore.</p><form onSubmit={completeFirstProfile} className="stack"><label>Nome visualizzato<input value={displayName} onChange={e=>setDisplayName(e.target.value)} required/></label><label>Ruolo richiesto<select value={requestedRole} onChange={e=>setRequestedRole(e.target.value)}><option value="waiter">Cameriere</option><option value="kitchen">Cuoco / Cucina</option><option value="cashier">Cassa</option></select></label>{authError&&<div className="error">{authError}</div>}<button className="primary full">Completa registrazione</button></form><button className="text-button" onClick={logout}>Esci</button></div></div>;
+  if(!session)return <div className="auth-wrap"><div className="auth-card"><div className="brand-mark">I</div><div className="eyebrow">GESTIONALE RISTORANTE</div><h1>ImpastoDesk</h1><p className="muted">Accesso amministratore o accesso rapido dello staff.</p><form onSubmit={signIn} className="stack"><label>Email amministratore<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="Email"/></label><label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required placeholder="Password"/></label>{authError&&<div className="error">{authError}</div>}<button className="primary full" type="submit">Accedi come amministratore</button></form><div className="auth-divider">oppure</div><button className="secondary full" onClick={staffLogin}>Accesso camerieri e cucina</button><p className="tiny muted">Lo staff entra selezionando il proprio nome, senza email, password o PIN.</p></div></div>;
+  if(!profile)return <div className="auth-wrap"><div className="auth-card"><div className="brand-mark">I</div><h1>Chi sta entrando?</h1><p className="muted">Seleziona il tuo profilo per aprire la postazione.</p>{authError&&<div className="error">{authError}</div>}<div className="staff-choice-list">{staffChoices.map(person=><button key={person.id} className="staff-choice" onClick={()=>chooseStaff(person.id)}><span>{person.display_name}</span><small>{person.role==="waiter"?"Cameriere":"Cucina"}</small></button>)}</div>{staffChoices.length===0&&<p className="empty-inline">Nessun profilo staff attivo. Chiedi all'amministratore di crearne uno.</p>}<button className="text-button" onClick={logout}>Torna all'accesso</button></div></div>;
 
   const isAdmin=profile.role==="admin";
   const nav = profile.role==="kitchen"
@@ -214,7 +261,7 @@ function App() {
       ? [{id:"tables",label:"Tavoli e ordini",icon:Utensils}]
       : profile.role==="cashier"
         ? [{id:"tables",label:"Cassa e tavoli",icon:Wallet},{id:"menu",label:"Menu",icon:Utensils}]
-        : [{id:"tables",label:"Tavoli e cassa",icon:LayoutDashboard},{id:"kitchen",label:"Cucina",icon:ChefHat},{id:"menu",label:"Menu",icon:Utensils}];
+        : [{id:"tables",label:"Tavoli e ordini",icon:LayoutDashboard},{id:"kitchen",label:"Cucina",icon:ChefHat},{id:"menu",label:"Menu",icon:Utensils},{id:"staff",label:"Staff",icon:Users}];
 
   return <div className="app-shell">
     <aside className="sidebar"><div className="brand"><div className="brand-mark small">I</div><div><b>ImpastoDesk</b><span>GESTIONALE</span></div></div>
@@ -227,13 +274,15 @@ function App() {
       {notice&&<div className="notice" onClick={()=>setNotice("")}>{notice}<button><X size={14}/></button></div>}
       {active==="tables"&&<div className="content-grid">
         <section className="panel tables-panel"><div className="section-head"><div><h3>{profile.role==="waiter"?"Seleziona un tavolo":"Situazione sala"}</h3><p className="muted">Seleziona un tavolo per aprire il conto e gestire le comande.</p></div><span className="count-chip">{tables.length} tavoli</span></div>
+          {isAdmin&&<div className="table-admin-actions"><button className="secondary compact" onClick={()=>{setDraft({table_number:tables.length+1,seats:4});setModal("table");}}><Plus size={14}/> Nuovo tavolo</button></div>}
           <div className="legend"><span><i className="free"/>Libero</span><span><i className="busy"/>Occupato</span><span><i className="ready"/>Pronto</span></div>
-          <div className="table-grid">{tables.map(t=>{const o=orderForTable(t.id);const its=o?items.filter(i=>i.order_id===o.id&&i.kitchen_status!=="cancelled"):[];const ready=its.length>0&&its.every(i=>i.kitchen_status==="ready"||i.kitchen_status==="served");return <button key={t.id} className={`table-tile ${o?(ready?"is-ready":"is-busy"):"is-free"} ${selectedTable?.id===t.id?"selected":""}`} onClick={()=>openTable(t)}><span className="table-icon"><Utensils size={18}/></span><b>{t.table_number}</b><span className="table-state">{o?ready?"Pronto":"Occupato":"Libero"}</span>{o&&<span className="table-sum">{money(its.reduce((s,i)=>s+i.unit_price*i.quantity,0))}</span>}</button>})}</div>
+          <div className="table-grid">{tables.map(t=>{const o=orderForTable(t.id);const its=o?items.filter(i=>i.order_id===o.id&&i.kitchen_status!=="cancelled"):[];const ready=its.length>0&&its.every(i=>i.kitchen_status==="ready"||i.kitchen_status==="served");return <div className={`table-wrap ${selectedTable?.id===t.id?"selected":""}`} key={t.id}><button className={`table-tile ${o?(ready?"is-ready":"is-busy"):"is-free"}`} onClick={()=>openTable(t)}><span className="table-icon"><Utensils size={18}/></span><b>{t.table_number}</b><span className="table-state">{o?ready?"Pronto":"Occupato":"Libero"}</span>{o&&<span className="table-sum">{money(its.reduce((s,i)=>s+i.unit_price*i.quantity,0))}</span>}</button>{isAdmin&&<div className="table-tools"><button onClick={()=>{setDraft({...t});setModal("table-edit");}}><Pencil size={12}/></button><button onClick={()=>deactivateTable(t)}><Trash2 size={12}/></button></div>}</div>})}</div>
         </section>
         <section className="panel order-panel">
           {!selectedTable?<div className="empty-state"><div className="empty-icon"><ReceiptText size={28}/></div><h3>Nessun tavolo selezionato</h3><p>Scegli un tavolo dalla sala per visualizzare il conto o inserire una nuova comanda.</p></div>:
           <><div className="section-head"><div><div className="eyebrow">DETTAGLIO TAVOLO</div><h3>Tavolo {selectedTable.table_number}</h3><p className="muted">{currentOrder?"Conto aperto":"Nessun conto aperto"}</p></div><button className="icon-btn" onClick={()=>{setSelectedTable(null);setSelectedOrder(null);setCart([]);}}><X size={17}/></button></div>
-            {currentItems.length>0?<div className="order-lines">{currentItems.map(i=><div className="order-line" key={i.id}><div className="line-main"><b>{i.quantity} × {i.item_name}</b><span>{i.notes||" "}</span></div><b>{money(i.unit_price*i.quantity)}</b></div>)}</div>:<div className="empty-inline">Ancora nessuna ordinazione per questo tavolo.</div>}
+            {currentOrder&&<div className="audit-strip"><span>Creato da: <b>{currentOrder.opened_by_name||"—"}</b></span>{currentOrder.last_modified_by_name&&<span>Ultima modifica: <b>{currentOrder.last_modified_by_name}</b></span>}</div>}
+            {currentItems.length>0?<div className="order-lines">{currentItems.map(i=><div className="order-line" key={i.id}><div className="line-main"><b>{i.quantity} × {i.item_name}</b><span>{i.notes||" "}{i.added_by_name? ` · aggiunto da ${i.added_by_name}`:""}{i.modified_by_name? ` · modificato da ${i.modified_by_name}`:""}</span></div><div className="line-end"><b>{money(i.unit_price*i.quantity)}</b>{isAdmin&&<div className="qty"><button onClick={()=>editItemQty(i,-1)}><Minus size={12}/></button><button onClick={()=>editItemQty(i,1)}><Plus size={12}/></button></div>}</div></div>)}</div>:<div className="empty-inline">Ancora nessuna ordinazione per questo tavolo.</div>}
             {cart.length>0&&<div className="cart-box"><div className="eyebrow">NUOVA COMANDA</div>{cart.map(x=><div className="order-line" key={x.id}><div className="line-main"><b>{x.name}</b><span>{money(x.price)} cad.</span></div><div className="qty"><button onClick={()=>updateCartQty(x.id,-1)}><Minus size={13}/></button><b>{x.quantity}</b><button onClick={()=>updateCartQty(x.id,1)}><Plus size={13}/></button></div></div>)}</div>}
             <div className="total-box"><span>Totale ordine</span><b>{money(total+cart.reduce((s,x)=>s+x.price*x.quantity,0))}</b></div>
             <div className="order-actions"><button className="secondary" onClick={()=>setActive("menu")}><Plus size={16}/> Aggiungi prodotti</button>{cart.length>0&&<button className="primary" disabled={loading} onClick={sendOrder}><Send size={16}/> Invia in cucina</button>}</div>
@@ -241,13 +290,14 @@ function App() {
           </>}
         </section>
       </div>}
+      {active==="staff"&&isAdmin&&<div className="panel menu-panel"><div className="section-head"><div><h3>Profili dello staff</h3><p className="muted">Solo l'amministratore può creare, modificare e disattivare gli accessi.</p></div><button className="primary" onClick={()=>{setDraft({role:"waiter",is_active:true});setModal("staff");}}><Plus size={15}/> Nuovo profilo</button></div><div className="staff-admin-list">{staffProfiles.map(person=><div className="staff-admin-row" key={person.id}><div><b>{person.display_name}</b><span>{person.role==="waiter"?"Cameriere":"Cucina"} · {person.is_active?"Attivo":"Disattivato"}</span></div><div className="inline-actions"><button className="icon-btn" onClick={()=>{setDraft({...person});setModal("staff-edit");}}><Pencil size={15}/></button>{person.is_active&&<button className="icon-btn danger-ghost" onClick={()=>deactivateStaff(person)}><Trash2 size={15}/></button>}</div></div>)}</div></div>}
       {active==="menu"&&<div className="panel menu-panel"><div className="section-head"><div><h3>Menu digitale</h3><p className="muted">Categorie e prodotti sono modificabili. Le rimozioni li nascondono dal menu senza cancellare lo storico.</p></div><div className="inline-actions"><button className="secondary" onClick={()=>{setDraft({});setModal("category");}}><Plus size={15}/> Categoria</button><button className="primary" onClick={()=>{setDraft({category_id:categories[0]?.id||"",price:""});setModal("product");}}><Plus size={15}/> Prodotto</button></div></div>
         <div className="menu-toolbar"><div className="searchbox"><Search size={16}/><input placeholder="Cerca un prodotto…" value={search} onChange={e=>setSearch(e.target.value)}/></div><div className="category-tabs"><button className={category==="all"?"selected":""} onClick={()=>setCategory("all")}>Tutti</button>{categories.map(c=><button key={c.id} className={category===c.id?"selected":""} onClick={()=>setCategory(c.id)}>{c.name}</button>)}</div></div>
         <div className="product-list">{categoryProducts.map(p=><div className="product-row" key={p.id}><div className="product-symbol"><Utensils size={17}/></div><div className="product-info"><b>{p.name}</b><span>{categories.find(c=>c.id===p.category_id)?.name||"Senza categoria"}{p.description?` · ${p.description}`:""}</span></div><b className="product-price">{money(p.price)}</b>{profile.role!=="waiter"&&<button className="icon-btn danger-ghost" onClick={()=>removeProduct(p)}><Trash2 size={16}/></button>}{profile.role==="waiter"&&<button className="small-primary" onClick={()=>{if(!selectedTable){setNotice("Seleziona prima un tavolo nella schermata Tavoli.");return;}addToCart(p);setActive("tables");}}>Aggiungi</button>}</div>)}{categoryProducts.length===0&&<div className="empty-inline">Nessun prodotto in questa categoria. Aggiungilo con il pulsante “Prodotto”.</div>}</div>
         {profile.role!=="waiter"&&<div className="category-manage"><b>Categorie</b>{categories.map(c=><span className="category-manage-chip" key={c.id}>{c.name}<button onClick={()=>removeCategory(c)}><X size={12}/></button></span>)}</div>}
       </div>}
       {active==="kitchen"&&<div className="kitchen-wrap"><div className="section-head"><div><h3>Comande da preparare</h3><p className="muted">Le nuove ordinazioni arrivano automaticamente da tutti i dispositivi.</p></div><span className="count-chip">{activeOrders.filter(o=>["open","in_kitchen","ready"].includes(o.status)).length} tavoli attivi</span></div>
-        <div className="kitchen-columns">{activeOrders.filter(o=>items.some(i=>i.order_id===o.id&&i.sent_at&&i.kitchen_status!=="served"&&i.kitchen_status!=="cancelled")).map(o=>{const t=tables.find(x=>x.id===o.table_id);const its=items.filter(i=>i.order_id===o.id&&i.sent_at&&i.kitchen_status!=="served"&&i.kitchen_status!=="cancelled");return <article className="ticket" key={o.id}><div className="ticket-head"><div><span className="eyebrow">COMANDA</span><h3>Tavolo {t?.table_number||"—"}</h3></div><span className="ticket-time"><Clock3 size={14}/>{new Date(o.opened_at).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"})}</span></div><div className="ticket-items">{its.map(i=><div className="ticket-item" key={i.id}><div><b>{i.quantity} × {i.item_name}</b>{i.notes&&<span className="ticket-note">{i.notes}</span>}</div><select value={i.kitchen_status} onChange={e=>updateKitchen(i,e.target.value)}><option value="pending">Da fare</option><option value="preparing">In preparazione</option><option value="ready">Pronto</option></select></div>)}</div><div className="ticket-footer"><span>{its.filter(i=>i.kitchen_status==="ready").length}/{its.length} pronti</span><button className="secondary compact" onClick={async()=>{for(const i of its)if(i.kitchen_status!=="ready")await updateKitchen(i,"ready");}}>Segna tutto pronto <Check size={14}/></button></div></article>})}{activeOrders.filter(o=>items.some(i=>i.order_id===o.id&&i.sent_at&&i.kitchen_status!=="served"&&i.kitchen_status!=="cancelled")).length===0&&<div className="empty-state wide"><div className="empty-icon"><ChefHat size={28}/></div><h3>Nessuna comanda in attesa</h3><p>Quando un cameriere invia un ordine, comparirà qui automaticamente.</p></div>}</div>
+        <div className="kitchen-columns">{activeOrders.filter(o=>items.some(i=>i.order_id===o.id&&i.sent_at&&i.kitchen_status!=="served"&&i.kitchen_status!=="cancelled")).map(o=>{const t=tables.find(x=>x.id===o.table_id);const its=items.filter(i=>i.order_id===o.id&&i.sent_at&&i.kitchen_status!=="served"&&i.kitchen_status!=="cancelled");return <article className="ticket" key={o.id}><div className="ticket-head"><div><span className="eyebrow">COMANDA</span><h3>Tavolo {t?.table_number||"—"}</h3></div><span className="ticket-time"><Clock3 size={14}/>{new Date(its[0]?.sent_at||o.opened_at).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"})}</span></div><div className="ticket-items"><div className="ticket-waiter">Cameriere: {o.opened_by_name||"—"}</div>{its.map(i=><div className="ticket-item" key={i.id}><div><b>{i.quantity} × {i.item_name}</b>{i.added_by_name&&<span className="ticket-note">Inserito da {i.added_by_name}</span>}{i.notes&&<span className="ticket-note">{i.notes}</span>}</div><select value={i.kitchen_status} onChange={e=>updateKitchen(i,e.target.value)}><option value="pending">Da fare</option><option value="preparing">In preparazione</option><option value="ready">Pronto</option></select></div>)}</div><div className="ticket-footer"><span>{its.filter(i=>i.kitchen_status==="ready").length}/{its.length} pronti</span><button className="secondary compact" onClick={async()=>{for(const i of its)if(i.kitchen_status!=="ready")await updateKitchen(i,"ready");}}>Segna tutto pronto <Check size={14}/></button></div></article>})}{activeOrders.filter(o=>items.some(i=>i.order_id===o.id&&i.sent_at&&i.kitchen_status!=="served"&&i.kitchen_status!=="cancelled")).length===0&&<div className="empty-state wide"><div className="empty-icon"><ChefHat size={28}/></div><h3>Nessuna comanda in attesa</h3><p>Quando un cameriere invia un ordine, comparirà qui automaticamente.</p></div>}</div>
       </div>}
     </main>
     {modal&&<div className="modal-backdrop" onClick={()=>setModal(null)}><div className="modal" onClick={e=>e.stopPropagation()}><div className="section-head"><h3>{modal==="product"?"Nuovo prodotto":"Nuova categoria"}</h3><button className="icon-btn" onClick={()=>setModal(null)}><X size={17}/></button></div>{modal==="product"?<div className="stack"><label>Nome prodotto<input value={draft.name||""} onChange={e=>setDraft({...draft,name:e.target.value})}/></label><label>Descrizione<input value={draft.description||""} onChange={e=>setDraft({...draft,description:e.target.value})}/></label><label>Categoria<select value={draft.category_id||""} onChange={e=>setDraft({...draft,category_id:e.target.value})}><option value="">Senza categoria</option>{categories.map(c=><option value={c.id} key={c.id}>{c.name}</option>)}</select></label><label>Prezzo (€)<input type="number" min="0" step="0.01" value={draft.price||""} onChange={e=>setDraft({...draft,price:e.target.value})}/></label><button className="primary full" disabled={!draft.name||draft.price===""} onClick={addMenuItem}>Salva prodotto</button></div>:<div className="stack"><label>Nome categoria<input value={draft.name||""} onChange={e=>setDraft({...draft,name:e.target.value})} placeholder="Es. Antipasti"/></label><button className="primary full" disabled={!draft.name} onClick={saveCategory}>Crea categoria</button></div>}</div></div>}
