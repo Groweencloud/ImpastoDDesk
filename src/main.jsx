@@ -36,7 +36,6 @@ function App() {
   const [staffChoices,setStaffChoices] = useState([]);
   const [staffProfiles,setStaffProfiles] = useState([]);
   const [expandedCategory,setExpandedCategory] = useState(null);
-  const [cashDate,setCashDate] = useState(()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;});
   const [selectedTable,setSelectedTable] = useState(null);
   const [selectedOrder,setSelectedOrder] = useState(null);
   const [cart,setCart] = useState([]);
@@ -116,11 +115,6 @@ function App() {
   const due = Math.max(0,total-paid);
   const categoryProducts = useMemo(()=>products.filter(p=>(category==="all"||p.category_id===category)&&p.name.toLowerCase().includes(search.toLowerCase())),[products,category,search]);
   const cartQty = id => cart.find(x=>x.id===id)?.quantity||0;
-  const localDayRange = date => {const [y,mo,d]=date.split("-").map(Number);return [new Date(y,mo-1,d),new Date(y,mo-1,d+1)];};
-  const [cashStart,cashEnd]=localDayRange(cashDate);
-  const dayPayments=payments.filter(p=>new Date(p.paid_at)>=cashStart&&new Date(p.paid_at)<cashEnd);
-  const cashTotal=dayPayments.reduce((s,p)=>s+Number(p.amount),0);
-  const cashByMethod={cash:dayPayments.filter(p=>p.method==="cash").reduce((s,p)=>s+Number(p.amount),0),card:dayPayments.filter(p=>p.method==="card").reduce((s,p)=>s+Number(p.amount),0),other:dayPayments.filter(p=>!["cash","card"].includes(p.method)).reduce((s,p)=>s+Number(p.amount),0)};
 
   const signIn = async e => {
     e.preventDefault();setAuthError("");
@@ -273,8 +267,8 @@ function App() {
     : profile.role==="waiter"
       ? [{id:"tables",label:"Tavoli",icon:Utensils},{id:"menu",label:"Menu",icon:ReceiptText}]
       : profile.role==="cashier"
-        ? [{id:"tables",label:"Tavoli",icon:Wallet},{id:"menu",label:"Menu",icon:Utensils},{id:"cash",label:"Incassi",icon:CircleDollarSign}]
-        : [{id:"tables",label:"Tavoli",icon:LayoutDashboard},{id:"kitchen",label:"Cucina",icon:ChefHat},{id:"menu",label:"Menu",icon:Utensils},{id:"cash",label:"Incassi",icon:CircleDollarSign},{id:"staff",label:"Staff",icon:Users}];
+        ? [{id:"tables",label:"Tavoli",icon:Wallet},{id:"menu",label:"Menu",icon:Utensils}]
+        : [{id:"tables",label:"Tavoli",icon:LayoutDashboard},{id:"kitchen",label:"Cucina",icon:ChefHat},{id:"menu",label:"Menu",icon:Utensils},{id:"staff",label:"Staff",icon:Users}];
 
   return <div className="app-shell">
     <aside className="sidebar"><div className="brand"><div className="brand-mark small">I</div><div><b>ImpastoDesk</b><span>GESTIONALE</span></div></div>
@@ -283,7 +277,7 @@ function App() {
       <div className="sidebar-bottom"><div className="user-chip"><div className="avatar">{(profile.display_name||"U").slice(0,1).toUpperCase()}</div><div><b>{profile.display_name||session.user.email}</b><span>{roleNames[profile.role]}</span></div></div><button className="nav-item" onClick={logout}><LogOut size={18}/>Esci</button></div>
     </aside>
     <main className="main">
-      <header className="topbar"><div><div className="eyebrow">IMPASTO · GESTIONE RISTORANTE</div><h2>{active==="tables"?"Tavoli e ordini":active==="kitchen"?"Pass cucina":active==="cash"?"Riepilogo incassi":active==="staff"?"Gestione staff":"Menu e ordinazioni"}</h2></div><div className="top-actions"><span className="live-pill"><i/> Sincronizzato</span><button className="icon-btn" onClick={refresh} title="Aggiorna"><RefreshCw size={17}/></button><div className="avatar">{(profile.display_name||"U").slice(0,1).toUpperCase()}</div></div></header>
+      <header className="topbar"><div><div className="eyebrow">IMPASTO · GESTIONE RISTORANTE</div><h2>{active==="tables"?"Tavoli e ordini":active==="kitchen"?"Pass cucina":active==="staff"?"Gestione staff":"Menu e ordinazioni"}</h2></div><div className="top-actions"><span className="live-pill"><i/> Sincronizzato</span><button className="icon-btn" onClick={refresh} title="Aggiorna"><RefreshCw size={17}/></button><div className="avatar">{(profile.display_name||"U").slice(0,1).toUpperCase()}</div></div></header>
       {notice&&<div className="notice" onClick={()=>setNotice("")}>{notice}<button><X size={14}/></button></div>}
       {active==="tables"&&<div className="content-grid">
         <section className="panel tables-panel"><div className="section-head"><div><h3>{profile.role==="waiter"?"Seleziona un tavolo":"Situazione sala"}</h3><p className="muted">Seleziona un tavolo per aprire il conto e gestire le comande.</p></div><span className="count-chip">{tables.length} tavoli</span></div>
@@ -303,7 +297,6 @@ function App() {
           </>}
         </section>
       </div>}
-      {active==="cash"&&(isAdmin||profile.role==="cashier")&&<div className="cash-page"><div className="cash-filter panel"><div><div className="eyebrow">GIORNATA CONTABILE</div><h3>Riepilogo incassi</h3></div><label>Data <input type="date" value={cashDate} onChange={e=>setCashDate(e.target.value)}/></label></div><div className="cash-summary-grid"><article className="cash-total-card"><span>Incasso totale</span><strong>{money(cashTotal)}</strong><small>{dayPayments.length} pagamenti registrati</small></article><article className="cash-method-card"><span><i className="cash-dot cash-dot-one"/> Contanti</span><b>{money(cashByMethod.cash)}</b></article><article className="cash-method-card"><span><i className="cash-dot cash-dot-two"/> Carta</span><b>{money(cashByMethod.card)}</b></article><article className="cash-method-card"><span><i className="cash-dot cash-dot-three"/> Altro</span><b>{money(cashByMethod.other)}</b></article></div><section className="panel cash-transactions"><div className="section-head"><div><h3>Movimenti della giornata</h3><p className="muted">Tutti i pagamenti registrati nella data selezionata.</p></div></div>{dayPayments.length===0?<div className="empty-inline">Nessun incasso registrato in questa giornata.</div>:<div className="cash-table">{[...dayPayments].sort((a,b)=>new Date(b.paid_at)-new Date(a.paid_at)).map(p=>{const order=orders.find(o=>o.id===p.order_id);const table=tables.find(t=>t.id===order?.table_id);return <div className="cash-row" key={p.id}><div><b>Tavolo {table?.table_number||"—"}</b><span>{new Date(p.paid_at).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"})} · {p.method==="cash"?"Contanti":p.method==="card"?"Carta":"Altro"}</span></div><strong>{money(p.amount)}</strong></div>})}</div>}</section></div>}
       {active==="staff"&&isAdmin&&<div className="panel menu-panel"><div className="section-head"><div><h3>Profili dello staff</h3><p className="muted">Solo l'amministratore può creare, modificare e disattivare gli accessi.</p></div><button className="primary" onClick={()=>{setDraft({role:"waiter",is_active:true});setModal("staff");}}><Plus size={15}/> Nuovo profilo</button></div><div className="staff-admin-list">{staffProfiles.map(person=><div className="staff-admin-row" key={person.id}><div><b>{person.display_name}</b><span>{person.role==="waiter"?"Cameriere":"Cucina"} · {person.is_active?"Attivo":"Disattivato"}</span></div><div className="inline-actions"><button className="icon-btn" onClick={()=>{setDraft({...person});setModal("staff-edit");}}><Pencil size={15}/></button>{person.is_active&&<button className="icon-btn danger-ghost" onClick={()=>deactivateStaff(person)}><Trash2 size={15}/></button>}</div></div>)}</div></div>}
       {active==="menu"&&<div className="panel menu-panel"><div className="section-head"><div><h3>Menu digitale</h3><p className="muted">Categorie e prodotti sono modificabili. Le rimozioni li nascondono dal menu senza cancellare lo storico.</p></div>{isAdmin&&<div className="inline-actions"><button className="secondary" onClick={()=>{setDraft({});setModal("category");}}><Plus size={15}/> Categoria</button><button className="primary" onClick={()=>{setDraft({category_id:categories[0]?.id||"",price:""});setModal("product");}}><Plus size={15}/> Prodotto</button></div>}</div>
         <div className="menu-toolbar"><div className="searchbox"><Search size={16}/><input placeholder="Cerca un prodotto…" value={search} onChange={e=>setSearch(e.target.value)}/></div></div>
