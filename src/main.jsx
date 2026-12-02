@@ -46,6 +46,9 @@ function App() {
   const [draft,setDraft] = useState({});
   const [adminEmail,setAdminEmail] = useState("");
   const [adminName,setAdminName] = useState("");
+  const [inviteFlow,setInviteFlow] = useState(()=>new URLSearchParams(window.location.hash.slice(1)).get("type")==="invite");
+  const [invitePassword,setInvitePassword] = useState("");
+  const [invitePasswordConfirm,setInvitePasswordConfirm] = useState("");
 
   useEffect(()=>{
     supabase.auth.getSession().then(({data})=>setSession(data.session));
@@ -123,7 +126,7 @@ function App() {
     const {error}=await supabase.auth.signInWithPassword({email,password});
     if(error)setAuthError(error.message);
   };
-  const staffLogin = async () => {
+  const completeAdminInvite = async e => {\n    e.preventDefault();setAuthError("");\n    if(invitePassword.length<8){setAuthError("La password deve contenere almeno 8 caratteri.");return;}\n    if(invitePassword!==invitePasswordConfirm){setAuthError("Le password non coincidono.");return;}\n    setLoading(true);\n    const {error}=await supabase.auth.updateUser({password:invitePassword});\n    setLoading(false);\n    if(error){setAuthError(error.message);return;}\n    window.history.replaceState({},document.title,window.location.pathname+window.location.search);\n    setInviteFlow(false);setInvitePassword("");setInvitePasswordConfirm("");\n    setNotice("Password impostata correttamente. Ora puoi usare ImpastoDesk.");\n  };\n  const staffLogin = async () => {
     setAuthError("");setAuthLoading(true);
     const {error}=await supabase.auth.signInAnonymously();
     if(error){setAuthError(error.message);setAuthLoading(false);}
@@ -272,6 +275,7 @@ function App() {
 
   if(!supabaseUrl||!supabaseKey||!restaurantId)return <SetupMissing/>;
   if(authLoading)return <div className="center-screen"><div className="loader"/><span>Caricamento ImpastoDesk…</span></div>;
+  if(inviteFlow&&session)return <div className="auth-wrap"><div className="auth-card"><div className="brand-mark">I</div><div className="eyebrow">ATTIVAZIONE ACCOUNT</div><h1>Crea la tua password</h1><p className="muted">L’invito è stato verificato. Scegli una password per accedere a ImpastoDesk.</p><form onSubmit={completeAdminInvite} className="stack"><label>Nuova password<input type="password" value={invitePassword} onChange={e=>setInvitePassword(e.target.value)} required minLength={8} autoComplete="new-password" placeholder="Almeno 8 caratteri"/></label><label>Conferma password<input type="password" value={invitePasswordConfirm} onChange={e=>setInvitePasswordConfirm(e.target.value)} required minLength={8} autoComplete="new-password" placeholder="Ripeti la password"/></label>{authError&&<div className="error">{authError}</div>}<button className="primary full" type="submit" disabled={loading}>{loading?"Salvataggio…":"Attiva account"}</button></form></div></div>;
   if(!session)return <div className="auth-wrap"><div className="auth-card"><div className="brand-mark">I</div><div className="eyebrow">GESTIONALE RISTORANTE</div><h1>ImpastoDesk</h1><p className="muted">Accesso amministratore o accesso rapido dello staff.</p><form onSubmit={signIn} className="stack"><label>Email amministratore<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="Email"/></label><label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required placeholder="Password"/></label>{authError&&<div className="error">{authError}</div>}<button className="primary full" type="submit">Accedi come amministratore</button></form><div className="auth-divider">oppure</div><button className="secondary full" onClick={staffLogin}>Accesso camerieri e cucina</button><p className="tiny muted">Lo staff entra selezionando il proprio nome, senza email, password o PIN.</p></div></div>;
   if(!profile)return <div className="auth-wrap"><div className="auth-card"><div className="brand-mark">I</div><h1>Chi sta entrando?</h1><p className="muted">Seleziona il tuo profilo per aprire la postazione.</p>{authError&&<div className="error">{authError}</div>}<div className="staff-choice-list">{staffChoices.map(person=><button key={person.id} className="staff-choice" onClick={()=>chooseStaff(person.id)}><span>{person.display_name}</span><small>{person.role==="waiter"?"Cameriere":"Cucina"}</small></button>)}</div>{staffChoices.length===0&&<p className="empty-inline">Nessun profilo staff attivo. Chiedi all'amministratore di crearne uno.</p>}<button className="text-button" onClick={logout}>Torna all'accesso</button></div></div>;
 
