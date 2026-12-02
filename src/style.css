@@ -80,3 +80,7 @@
 
 .product-note-trigger{display:inline-flex;align-items:center;gap:4px;padding:0 8px;height:32px;border:1px solid #dfe8e0;border-radius:9px;background:#fff;color:#46604e;font-size:10px;font-weight:700;white-space:nowrap}.product-note-trigger:hover{background:#edf4ee;border-color:#9bb5a0}.stack textarea{width:100%;resize:vertical;border:1px solid #dfe7e1;border-radius:8px;padding:11px;font:500 12px 'DM Sans',sans-serif;color:#33463a;outline-color:#71947b}.cart-product-note{min-height:36px}
 @media(max-width:700px){.menu-qty{gap:4px}.product-note-trigger{padding:0 6px;font-size:9px;height:31px}.menu-qty button{width:30px;height:31px}}
+
+/* Product name and price separation in compact menu rows */
+.product-row{min-width:0;gap:8px}.product-info{flex:1 1 90px;min-width:0}.product-info b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.product-price{flex:0 0 auto;font-size:11px;font-weight:700;letter-spacing:-.02em;white-space:nowrap}.price-edit-trigger{font-size:11px;padding:4px 5px}
+@media(max-width:700px){.product-row{gap:6px}.product-info{flex:1 1 70px;max-width:none}.product-info b{font-size:10px}.product-info span{font-size:8px;max-width:100%}.product-price{font-size:9px}.price-edit-trigger{font-size:9px;padding:3px 4px}.product-symbol{width:26px;height:26px;flex:0 0 26px}.menu-qty{gap:3px}.menu-qty button{width:27px;height:29px}.product-note-trigger{font-size:8px;padding:0 4px;height:29px}}
