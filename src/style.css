@@ -71,3 +71,9 @@
 .inline-price-edit{display:flex;align-items:center;gap:3px}
 .inline-price-edit input{width:82px;min-width:0;padding:7px 5px;border:1px solid #9bb5a0;border-radius:7px;font:600 12px Manrope;color:#26382d;background:#fff}
 .inline-price-edit .icon-btn{width:29px;height:29px;display:grid;place-items:center}
+
+.cart-product{padding:9px 0;border-bottom:1px solid #edf0ed}
+.cart-product .order-line{border:0;padding:3px 0 8px}
+.cart-product-note{display:block;width:100%;margin-top:5px;padding:9px 11px;border:1px solid #dfe7e0;border-radius:9px;background:#fbfdfb;color:#26382d;font:500 12px Manrope, sans-serif;outline:none}
+.cart-product-note:focus{border-color:#78977f;box-shadow:0 0 0 2px #315b3e12}
+.cart-product-note::placeholder{color:#9aa69c}
