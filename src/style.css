@@ -77,3 +77,6 @@
 .cart-product-note{display:block;width:100%;margin-top:5px;padding:9px 11px;border:1px solid #dfe7e0;border-radius:9px;background:#fbfdfb;color:#26382d;font:500 12px Manrope, sans-serif;outline:none}
 .cart-product-note:focus{border-color:#78977f;box-shadow:0 0 0 2px #315b3e12}
 .cart-product-note::placeholder{color:#9aa69c}
+
+.product-note-trigger{display:inline-flex;align-items:center;gap:4px;padding:0 8px;height:32px;border:1px solid #dfe8e0;border-radius:9px;background:#fff;color:#46604e;font-size:10px;font-weight:700;white-space:nowrap}.product-note-trigger:hover{background:#edf4ee;border-color:#9bb5a0}.stack textarea{width:100%;resize:vertical;border:1px solid #dfe7e1;border-radius:8px;padding:11px;font:500 12px 'DM Sans',sans-serif;color:#33463a;outline-color:#71947b}.cart-product-note{min-height:36px}
+@media(max-width:700px){.menu-qty{gap:4px}.product-note-trigger{padding:0 6px;font-size:9px;height:31px}.menu-qty button{width:30px;height:31px}}
