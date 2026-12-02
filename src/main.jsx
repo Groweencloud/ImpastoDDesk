@@ -126,7 +126,19 @@ function App() {
     const {error}=await supabase.auth.signInWithPassword({email,password});
     if(error)setAuthError(error.message);
   };
-  const completeAdminInvite = async e => {\n    e.preventDefault();setAuthError("");\n    if(invitePassword.length<8){setAuthError("La password deve contenere almeno 8 caratteri.");return;}\n    if(invitePassword!==invitePasswordConfirm){setAuthError("Le password non coincidono.");return;}\n    setLoading(true);\n    const {error}=await supabase.auth.updateUser({password:invitePassword});\n    setLoading(false);\n    if(error){setAuthError(error.message);return;}\n    window.history.replaceState({},document.title,window.location.pathname+window.location.search);\n    setInviteFlow(false);setInvitePassword("");setInvitePasswordConfirm("");\n    setNotice("Password impostata correttamente. Ora puoi usare ImpastoDesk.");\n  };\n  const staffLogin = async () => {
+  const completeAdminInvite = async e => {
+    e.preventDefault();setAuthError("");
+    if(invitePassword.length<8){setAuthError("La password deve contenere almeno 8 caratteri.");return;}
+    if(invitePassword!==invitePasswordConfirm){setAuthError("Le password non coincidono.");return;}
+    setLoading(true);
+    const {error}=await supabase.auth.updateUser({password:invitePassword});
+    setLoading(false);
+    if(error){setAuthError(error.message);return;}
+    window.history.replaceState({},document.title,window.location.pathname+window.location.search);
+    setInviteFlow(false);setInvitePassword("");setInvitePasswordConfirm("");
+    setNotice("Password impostata correttamente. Ora puoi usare ImpastoDesk.");
+  };
+  const staffLogin = async () => {
     setAuthError("");setAuthLoading(true);
     const {error}=await supabase.auth.signInAnonymously();
     if(error){setAuthError(error.message);setAuthLoading(false);}
