@@ -33,6 +33,9 @@ function App() {
   const [orders,setOrders] = useState([]);
   const [items,setItems] = useState([]);
   const [payments,setPayments] = useState([]);
+  const [closedOrders,setClosedOrders] = useState([]);
+  const [staffPending,setStaffPending] = useState(false);
+  const [expandedReceipt,setExpandedReceipt] = useState(null);
   const [staffChoices,setStaffChoices] = useState([]);
   const [staffProfiles,setStaffProfiles] = useState([]);
   const [expandedCategory,setExpandedCategory] = useState(null);
@@ -62,19 +65,23 @@ function App() {
     let alive=true;
     async function loadProfile(){
       setAuthLoading(true);
-      if(!session){setProfile(null);setAuthLoading(false);return;}
+      if(!session){setProfile(null);setStaffPending(false);setAuthLoading(false);return;}
       if(session.user.is_anonymous){
-        const {data,error}=await supabase.rpc("staff_current");
-        if(alive){
-          setProfile(data||null);
-          if(!data){const list=await supabase.rpc("staff_list");setStaffChoices(list.data||[]);setAuthError(list.error?.message||error?.message||"");}
-          else setAuthError(error?.message||"");
-          setAuthLoading(false);
-        }
-      } else {
-        const {data,error}=await supabase.from("profiles").select("*").eq("id",session.user.id).maybeSingle();
-        if(alive){setProfile(data||null);setAuthError(error?.message||"");setAuthLoading(false);}
+        await supabase.auth.signOut();
+        if(alive){setProfile(null);setStaffPending(false);setAuthError("L’accesso anonimo non è più disponibile. Usa email e password.");setAuthLoading(false);}
+        return;
       }
+      const {data,error}=await supabase.from("profiles").select("*").eq("id",session.user.id).maybeSingle();
+      if(!alive)return;
+      if(data){setProfile(data);setStaffPending(false);setAuthError("");setAuthLoading(false);return;}
+      const metadata=session.user.user_metadata||{};
+      const displayName=metadata.display_name||session.user.email?.split("@")[0]||"Dipendente";
+      const requestedRole=metadata.requested_role||"waiter";
+      const bootstrap=await supabase.rpc("create_my_profile",{p_display_name:displayName,p_requested_role:requestedRole});
+      if(!alive)return;
+      if(bootstrap.data){setProfile(bootstrap.data);setStaffPending(false);setAuthError("");setAuthLoading(false);return;}
+      const request=await supabase.rpc("staff_register_request",{p_display_name:displayName,p_requested_role:requestedRole});
+      if(alive){setProfile(null);setStaffPending(request.data?.status==="pending");setAuthError(request.error?.message||error?.message||"");setAuthLoading(false);}
     }
     loadProfile();
     return ()=>{alive=false;};
@@ -83,18 +90,19 @@ function App() {
   const refresh = async () => {
     if(!profile) return;
     setLoading(true);
-    const [t,c,p,o,i,pay] = await Promise.all([
+    const [t,c,p,o,i,pay,closed] = await Promise.all([
       supabase.from("dining_tables").select("*").eq("restaurant_id",restaurantId).eq("is_active",true).order("table_number"),
       supabase.from("menu_categories").select("*").eq("restaurant_id",restaurantId).eq("is_active",true).order("sort_order"),
       supabase.from("menu_items").select("*").eq("restaurant_id",restaurantId).eq("is_active",true).order("sort_order"),
       supabase.from("orders").select("*").eq("restaurant_id",restaurantId).in("status",["open","in_kitchen","ready","served"]).order("opened_at"),
       supabase.from("order_items").select("*").eq("restaurant_id",restaurantId).order("created_at"),
-      supabase.from("payments").select("*").eq("restaurant_id",restaurantId).order("paid_at")
+      supabase.from("payments").select("*").eq("restaurant_id",restaurantId).order("paid_at"),
+      supabase.from("orders").select("*,dining_tables(table_number)").eq("restaurant_id",restaurantId).eq("status","closed").order("closed_at",{ascending:false})
     ]);
-    const errors=[t,c,p,o,i,pay].filter(x=>x.error);
+    const errors=[t,c,p,o,i,pay,closed].filter(x=>x.error);
     if(errors.length) setNotice(errors[0].error.message);
     setTables(t.data||[]);setCategories(c.data||[]);setProducts(p.data||[]);
-    setOrders(o.data||[]);setItems(i.data||[]);setPayments(pay.data||[]);
+    setOrders(o.data||[]);setItems(i.data||[]);setPayments(pay.data||[]);setClosedOrders(closed.data||[]);
     if(profile.role==="admin"){const staff=await supabase.from("staff_profiles").select("*").eq("restaurant_id",restaurantId).order("display_name");setStaffProfiles(staff.data||[]);}
     setLoading(false);
   };
@@ -154,26 +162,18 @@ function App() {
   };
   const signUp = async e => {
     e.preventDefault();setAuthError("");setNotice("");
-    const {data,error}=await supabase.auth.signUp({
-      email,
-      password,
-      options:{
-        emailRedirectTo:window.location.origin,
-        data:{display_name:displayName,requested_role:requestedRole}
-      }
-    });
+    if(password.length<8){setAuthError("La password deve contenere almeno 8 caratteri.");return;}
+    const {data,error}=await supabase.auth.signUp({email:email.trim().toLowerCase(),password,options:{emailRedirectTo:window.location.origin,data:{display_name:displayName,requested_role:requestedRole}}});
     if(error){setAuthError(error.message);return;}
     if(data.session){
-      const {data:created,error:profileError}=await supabase.rpc("create_my_profile",{
-        p_display_name:displayName||email.split("@")[0],
-        p_requested_role:requestedRole
-      });
-      if(profileError)setAuthError(profileError.message);
-      else {setProfile(created);setNotice(created.role==="admin"?"Primo account creato: sei amministratore." : "Account creato. Puoi accedere al gestionale.");}
+      const {error:requestError}=await supabase.rpc("staff_register_request",{p_display_name:displayName||email.split("@")[0],p_requested_role:requestedRole});
+      if(requestError){setAuthError(requestError.message);return;}
+      await supabase.auth.signOut();
+      setNotice("Richiesta di accesso inviata. Potrai entrare dopo l’approvazione dell’amministratore.");
     } else {
-      setNotice("Account registrato. Apri il link ricevuto via email per confermare l’indirizzo; poi torna qui e accedi per completare il profilo.");
-      setAuthMode("login");
+      setNotice("Registrazione ricevuta. Conferma l’indirizzo email dal messaggio che ti abbiamo inviato; poi accedi: la richiesta verrà inoltrata all’amministratore.");
     }
+    setAuthMode("login");setPassword("");
   };
   const completeFirstProfile = async e => {
     e.preventDefault();setAuthError("");
@@ -183,7 +183,7 @@ function App() {
     });
     if(error)setAuthError(error.message);else setProfile(data);
   };
-  const logout=()=>{setProfile(null);setStaffChoices([]);supabase.auth.signOut();};
+  const logout=()=>{setProfile(null);setStaffPending(false);setStaffChoices([]);supabase.auth.signOut();};
 
   const openTable = table => {
     setSelectedTable(table);setSelectedOrder(orderForTable(table.id)?.id||null);setCart([]);
@@ -238,10 +238,15 @@ function App() {
     const {error}=await query;
     if(error)setNotice(error.message);else{setModal(null);setDraft({});await refresh();}
   };
+  const approveStaff=async person=>{
+    const {error}=await supabase.rpc("admin_approve_staff",{p_staff_profile_id:person.id});
+    if(error)setNotice(error.message);else{setNotice(`Account di ${person.display_name} approvato.`);await refresh();}
+  };
   const deactivateStaff=async person=>{
-    if(!confirm(`Disattivare il profilo di ${person.display_name}?`))return;
-    const {error}=await supabase.from("staff_profiles").update({is_active:false}).eq("id",person.id);
-    if(error)setNotice(error.message);else await refresh();
+    if(!confirm(`Revocare definitivamente l’accesso a ${person.display_name}? L’account verrà eliminato e non potrà più accedere.`))return;
+    const {data,error}=await supabase.functions.invoke("revoke-staff-access",{body:{staff_profile_id:person.id}});
+    if(error||data?.error){setNotice(data?.error||error?.message||"Impossibile revocare l’accesso.");return;}
+    setNotice(`Accesso revocato per ${person.display_name}.`);await refresh();
   };
   const saveTable=async()=>{
     const payload={restaurant_id:restaurantId,table_number:Number(draft.table_number),seats:Number(draft.seats||4),is_active:true};
@@ -296,18 +301,17 @@ function App() {
   };
   const payAndClose=async()=>{
     if(!currentOrder||due<=0)return;
-    const method=draft.method||"cash";
-    const {error}=await supabase.from("payments").insert({order_id:currentOrder.id,restaurant_id:restaurantId,amount:due,method,received_by:session.user.id});
+    const {data,error}=await supabase.rpc("pay_order",{p_order_id:currentOrder.id,p_method:draft.method||"cash"});
     if(error){setNotice(error.message);return;}
-    const {error:oe}=await supabase.from("orders").update({status:"closed",closed_at:new Date().toISOString()}).eq("id",currentOrder.id);
-    if(oe)setNotice(oe.message);else {setNotice("Conto saldato e tavolo liberato.");setSelectedTable(null);setSelectedOrder(null);setDraft({});await refresh();}
+    setNotice(`Conto saldato: ${money(data?.amount||due)}. Scontrino salvato nello storico.`);
+    setSelectedTable(null);setSelectedOrder(null);setDraft({});await refresh();
   };
 
   if(!supabaseUrl||!supabaseKey||!restaurantId)return <SetupMissing/>;
   if(authLoading)return <div className="center-screen"><div className="loader"/><span>Caricamento ImpastoDesk…</span></div>;
   if(inviteFlow&&session)return <div className="auth-wrap"><div className="auth-card"><div className="brand-mark">I</div><div className="eyebrow">ATTIVAZIONE ACCOUNT</div><h1>Crea la tua password</h1><p className="muted">L’invito è stato verificato. Scegli una password per accedere a ImpastoDesk.</p><form onSubmit={completeAdminInvite} className="stack"><label>Nuova password<input type="password" value={invitePassword} onChange={e=>setInvitePassword(e.target.value)} required minLength={8} autoComplete="new-password" placeholder="Almeno 8 caratteri"/></label><label>Conferma password<input type="password" value={invitePasswordConfirm} onChange={e=>setInvitePasswordConfirm(e.target.value)} required minLength={8} autoComplete="new-password" placeholder="Ripeti la password"/></label>{authError&&<div className="error">{authError}</div>}<button className="primary full" type="submit" disabled={loading}>{loading?"Salvataggio…":"Attiva account"}</button></form></div></div>;
-  if(!session)return <div className="auth-wrap"><div className="auth-card"><div className="brand-mark">I</div><div className="eyebrow">GESTIONALE RISTORANTE</div><h1>ImpastoDesk</h1><p className="muted">Accesso amministratore o accesso rapido dello staff.</p><form onSubmit={signIn} className="stack"><label>Email amministratore<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="Email"/></label><label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required placeholder="Password"/></label>{authError&&<div className="error">{authError}</div>}<button className="primary full" type="submit">Accedi come amministratore</button></form><div className="auth-divider">oppure</div><button className="secondary full" onClick={staffLogin}>Accesso camerieri e cucina</button><p className="tiny muted">Lo staff entra selezionando il proprio nome, senza email, password o PIN.</p></div></div>;
-  if(!profile)return <div className="auth-wrap"><div className="auth-card"><div className="brand-mark">I</div><h1>Chi sta entrando?</h1><p className="muted">Seleziona il tuo profilo per aprire la postazione.</p>{authError&&<div className="error">{authError}</div>}<div className="staff-choice-list">{staffChoices.map(person=><button key={person.id} className="staff-choice" onClick={()=>chooseStaff(person.id)}><span>{person.display_name}</span><small>{person.role==="waiter"?"Cameriere":"Cucina"}</small></button>)}</div>{staffChoices.length===0&&<p className="empty-inline">Nessun profilo staff attivo. Chiedi all'amministratore di crearne uno.</p>}<button className="text-button" onClick={logout}>Torna all'accesso</button></div></div>;
+  if(!session)return <div className="auth-wrap"><div className="auth-card"><div className="brand-mark">I</div><div className="eyebrow">GESTIONALE RISTORANTE</div><h1>ImpastoDesk</h1><p className="muted">{authMode==="signup"?"Crea il tuo account personale: l’accesso sarà attivato dopo l’approvazione dell’amministratore.":"Accedi con le credenziali personali."}</p>{authMode==="signup"?<form onSubmit={signUp} className="stack"><label>Nome e cognome<input value={displayName} onChange={e=>setDisplayName(e.target.value)} required minLength={2} placeholder="Nome completo"/></label><label>Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="nome@esempio.it"/></label><label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required minLength={8} autoComplete="new-password" placeholder="Almeno 8 caratteri"/></label><label>Ruolo<select value={requestedRole} onChange={e=>setRequestedRole(e.target.value)}><option value="waiter">Cameriere</option><option value="kitchen">Cuoco / Cucina</option></select></label>{authError&&<div className="error">{authError}</div>}<button className="primary full" type="submit">Invia richiesta di registrazione</button></form>:<form onSubmit={signIn} className="stack"><label>Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="nome@esempio.it"/></label><label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required placeholder="Password"/></label>{authError&&<div className="error">{authError}</div>}<button className="primary full" type="submit">Accedi</button></form>}{notice&&<div className="success" style={{marginTop:12}}>{notice}</div>}<button className="text-button" onClick={()=>{setAuthMode(authMode==="signup"?"login":"signup");setAuthError("");setNotice("");}}>{authMode==="signup"?"Hai già un account? Accedi":"Sei un dipendente? Registrati"}</button><p className="tiny muted">Camerieri e cucina possono accedere solo dopo l’approvazione dell’amministratore.</p></div></div>;
+  if(!profile)return <div className="auth-wrap"><div className="auth-card"><div className="brand-mark">I</div><h1>{staffPending?"Richiesta in attesa":"Accesso non abilitato"}</h1><p className="muted">{staffPending?"La registrazione è stata ricevuta. L’amministratore deve approvare il tuo account prima che tu possa entrare in ImpastoDesk.":"Non è stato possibile attivare questo account. Contatta l’amministratore del ristorante."}</p>{authError&&<div className="error">{authError}</div>}<button className="secondary full" onClick={logout}>Esci</button></div></div>;
 
   const isAdmin=profile.role==="admin";
   const canTakeOrders=isAdmin||profile.role==="waiter";
@@ -316,8 +320,8 @@ function App() {
     : profile.role==="waiter"
       ? [{id:"tables",label:"Tavoli",icon:Utensils},{id:"menu",label:"Menu",icon:ReceiptText}]
       : profile.role==="cashier"
-        ? [{id:"tables",label:"Tavoli",icon:Wallet},{id:"menu",label:"Menu",icon:Utensils}]
-        : [{id:"tables",label:"Tavoli",icon:LayoutDashboard},{id:"kitchen",label:"Cucina",icon:ChefHat},{id:"menu",label:"Menu",icon:Utensils},{id:"staff",label:"Staff",icon:Users}];
+        ? [{id:"tables",label:"Tavoli",icon:Wallet},{id:"menu",label:"Menu",icon:Utensils},{id:"cash",label:"Incassi",icon:ReceiptText}]
+        : [{id:"tables",label:"Tavoli",icon:LayoutDashboard},{id:"kitchen",label:"Cucina",icon:ChefHat},{id:"menu",label:"Menu",icon:Utensils},{id:"cash",label:"Incassi",icon:Wallet},{id:"staff",label:"Staff",icon:Users}];
 
   return <div className="app-shell">
     <aside className="sidebar"><div className="brand"><div className="brand-mark small">I</div><div><b>ImpastoDesk</b><span>GESTIONALE</span></div></div>
@@ -326,7 +330,7 @@ function App() {
       <div className="sidebar-bottom"><div className="user-chip"><div className="avatar">{(profile.display_name||"U").slice(0,1).toUpperCase()}</div><div><b>{profile.display_name||session.user.email}</b><span>{roleNames[profile.role]}</span></div></div><button className="nav-item" onClick={logout}><LogOut size={18}/>Esci</button></div>
     </aside>
     <main className="main">
-      <header className="topbar"><div><div className="eyebrow">IMPASTO · GESTIONE RISTORANTE</div><h2>{active==="tables"?"Tavoli e ordini":active==="kitchen"?"Pass cucina":active==="staff"?"Gestione staff":"Menu e ordinazioni"}</h2></div><div className="top-actions"><span className="live-pill"><i/> Sincronizzato</span><button className="icon-btn" onClick={refresh} title="Aggiorna"><RefreshCw size={17}/></button><div className="avatar">{(profile.display_name||"U").slice(0,1).toUpperCase()}</div></div></header>
+      <header className="topbar"><div><div className="eyebrow">IMPASTO · GESTIONE RISTORANTE</div><h2>{active==="tables"?"Tavoli e ordini":active==="kitchen"?"Pass cucina":active==="staff"?"Gestione staff":active==="cash"?"Storico pagamenti":"Menu e ordinazioni"}</h2></div><div className="top-actions"><span className="live-pill"><i/> Sincronizzato</span><button className="icon-btn" onClick={refresh} title="Aggiorna"><RefreshCw size={17}/></button><div className="avatar">{(profile.display_name||"U").slice(0,1).toUpperCase()}</div></div></header>
       {notice&&<div className="notice" onClick={()=>setNotice("")}>{notice}<button><X size={14}/></button></div>}
       {active==="tables"&&<div className="content-grid">
         <section className="panel tables-panel"><div className="section-head"><div><h3>{profile.role==="waiter"?"Seleziona un tavolo":"Situazione sala"}</h3><p className="muted">Seleziona un tavolo per aprire il conto e gestire le comande.</p></div><span className="count-chip">{tables.length} tavoli</span></div>
@@ -346,7 +350,8 @@ function App() {
           </>}
         </section>
       </div>}
-      {active==="staff"&&isAdmin&&<div className="panel menu-panel"><div className="section-head"><div><h3>Profili dello staff</h3><p className="muted">Solo l'amministratore può creare, modificare e disattivare gli accessi.</p></div><div className="inline-actions"><button className="secondary" onClick={()=>{setAdminEmail("");setAdminName("");setModal("admin");}}><Plus size={15}/> Nuovo amministratore</button><button className="primary" onClick={()=>{setDraft({role:"waiter",is_active:true});setModal("staff");}}><Plus size={15}/> Nuovo profilo</button></div></div><div className="staff-admin-list">{staffProfiles.map(person=><div className="staff-admin-row" key={person.id}><div><b>{person.display_name}</b><span>{person.role==="waiter"?"Cameriere":"Cucina"} · {person.is_active?"Attivo":"Disattivato"}</span></div><div className="inline-actions"><button className="icon-btn" onClick={()=>{setDraft({...person});setModal("staff-edit");}}><Pencil size={15}/></button>{person.is_active&&<button className="icon-btn danger-ghost" onClick={()=>deactivateStaff(person)}><Trash2 size={15}/></button>}</div></div>)}</div></div>}
+      {active==="staff"&&isAdmin&&<div className="panel menu-panel"><div className="section-head"><div><h3>Richieste e account del personale</h3><p className="muted">I dipendenti si registrano con email e password. Solo dopo la tua approvazione possono entrare.</p></div><button className="secondary" onClick={()=>{setAdminEmail("");setAdminName("");setModal("admin");}}><Plus size={15}/> Nuovo amministratore</button></div><div className="staff-admin-list">{staffProfiles.filter(person=>person.email||person.auth_user_id).map(person=><div className="staff-admin-row" key={person.id}><div><b>{person.display_name}</b><span>{person.role==="waiter"?"Cameriere":"Cucina"} · {person.email||"Email non disponibile"} · {person.approval_status==="pending"?"In attesa":person.approval_status==="approved"&&person.is_active?"Approvato":"Accesso revocato"}</span></div><div className="inline-actions">{person.approval_status==="pending"&&<button className="primary compact" onClick={()=>approveStaff(person)}>Approva</button>}{person.approval_status==="approved"&&person.is_active&&<button className="icon-btn danger-ghost" title="Revoca accesso" onClick={()=>deactivateStaff(person)}><Trash2 size={15}/></button>}</div></div>)}{staffProfiles.filter(person=>person.email||person.auth_user_id).length===0&&<div className="empty-inline">Nessuna richiesta di registrazione al momento.</div>}</div></div>}
+      {active==="cash"&&(isAdmin||profile.role==="cashier")&&<div className="cash-page"><div className="cash-summary-grid"><div className="cash-total-card"><span>Incasso complessivo · tutti i tavoli</span><strong>{money(payments.reduce((sum,p)=>sum+Number(p.amount),0))}</strong><small>Totale storico di tutti i pagamenti registrati</small></div><div className="cash-method-card"><span>Incasso di oggi</span><b>{money(payments.filter(p=>new Date(p.paid_at).toDateString()===new Date().toDateString()).reduce((sum,p)=>sum+Number(p.amount),0))}</b></div><div className="cash-method-card"><span>Scontrini saldati</span><b>{closedOrders.filter(o=>payments.some(p=>p.order_id===o.id)).length}</b></div><div className="cash-method-card"><span>Media per scontrino</span><b>{money(closedOrders.filter(o=>payments.some(p=>p.order_id===o.id)).length?payments.reduce((sum,p)=>sum+Number(p.amount),0)/closedOrders.filter(o=>payments.some(p=>p.order_id===o.id)).length:0)}</b></div></div><section className="panel cash-transactions"><div className="section-head"><div><h3>Storico scontrini</h3><p className="muted">Apri ogni pagamento per rivedere prodotti, quantità, prezzi e note dell’ordine.</p></div><span className="count-chip">{closedOrders.filter(o=>payments.some(p=>p.order_id===o.id)).length} conti saldati</span></div><div className="cash-table">{closedOrders.filter(o=>payments.some(p=>p.order_id===o.id)).map(order=>{const receiptPayments=payments.filter(p=>p.order_id===order.id);const receiptTotal=receiptPayments.reduce((sum,p)=>sum+Number(p.amount),0);const lastPaid=receiptPayments.reduce((latest,p)=>!latest||new Date(p.paid_at)>new Date(latest.paid_at)?p:latest,null);const receiptItems=items.filter(i=>i.order_id===order.id&&i.kitchen_status!=="cancelled");const isOpen=expandedReceipt===order.id;const methodLabel={cash:"Contanti",card:"Carta",other:"Altro"};return <div className="receipt-entry" key={order.id}><div className="cash-row"><div><b>Scontrino · Tavolo {order.dining_tables?.table_number||"—"}</b><span>{new Date(lastPaid?.paid_at||order.closed_at).toLocaleString("it-IT",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"})} · {receiptPayments.map(p=>methodLabel[p.method]||p.method).join(" + ")}</span></div><div className="receipt-row-end"><strong>{money(receiptTotal)}</strong><button className="secondary compact" onClick={()=>setExpandedReceipt(isOpen?null:order.id)}>{isOpen?"Chiudi":"Dettagli"}</button></div></div>{isOpen&&<div className="receipt-detail"><div className="receipt-detail-title">Dettaglio ordine</div>{receiptItems.map(item=><div className="receipt-line" key={item.id}><div><b>{item.quantity} × {item.item_name}</b>{item.notes&&<span>{item.notes}</span>}</div><strong>{money(Number(item.unit_price)*Number(item.quantity))}</strong></div>)}<div className="receipt-total"><span>Totale scontrino</span><b>{money(receiptTotal)}</b></div><div className="receipt-payment-times">{receiptPayments.map(payment=><span key={payment.id}>Saldato il {new Date(payment.paid_at).toLocaleString("it-IT",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"})} · {methodLabel[payment.method]||payment.method}: <b>{money(payment.amount)}</b></span>)}</div></div>}</div>})}{closedOrders.filter(o=>payments.some(p=>p.order_id===o.id)).length===0&&<div className="empty-inline">Non ci sono ancora pagamenti completati.</div>}</div></section></div>}
       {active==="menu"&&<div className="panel menu-panel"><div className="section-head"><div><h3>Menu digitale</h3><p className="muted">Categorie e prodotti sono modificabili. Le rimozioni li nascondono dal menu senza cancellare lo storico.</p></div>{isAdmin&&<div className="inline-actions"><button className="secondary" onClick={()=>{setDraft({});setModal("category");}}><Plus size={15}/> Categoria</button><button className="primary" onClick={()=>{setDraft({category_id:categories[0]?.id||"",price:""});setModal("product");}}><Plus size={15}/> Prodotto</button></div>}</div>
         <div className="menu-toolbar"><div className="searchbox"><Search size={16}/><input placeholder="Cerca un prodotto…" value={search} onChange={e=>setSearch(e.target.value)}/></div></div>
         <div className="category-accordion">{sortedCategories.map(cat=>{const list=products.filter(p=>p.category_id===cat.id&&p.name.toLowerCase().includes(search.toLowerCase()));const open=expandedCategory===cat.id;return <section className="category-section" key={cat.id}><button className="category-toggle" onClick={()=>setExpandedCategory(open?null:cat.id)}><span>{cat.name}</span><small>{list.length} prodotti</small><ChevronRight className={open?"turned":""} size={17}/></button>{open&&<div className="product-list">{list.map(p=><div className="product-row" key={p.id}><div className="product-symbol"><Utensils size={17}/></div><div className="product-info"><b>{p.name}</b><span>{p.description||cat.name}</span></div>{isAdmin&&editingPriceId===p.id?<div className="inline-price-edit"><input aria-label={`Nuovo prezzo per ${p.name}`} type="number" min="0" step="0.01" autoFocus value={editingPriceValue} onChange={e=>setEditingPriceValue(e.target.value)} onKeyDown={e=>{if(e.key==="Enter")saveInlinePrice(p);if(e.key==="Escape"){setEditingPriceId(null);setEditingPriceValue("");}}}/><button className="icon-btn" title="Conferma prezzo" onClick={()=>saveInlinePrice(p)}><Check size={16}/></button><button className="icon-btn" title="Annulla" onClick={()=>{setEditingPriceId(null);setEditingPriceValue("");}}><X size={16}/></button></div>:isAdmin?<button className="product-price price-edit-trigger" title="Tocca per modificare il prezzo" onClick={()=>{setEditingPriceId(p.id);setEditingPriceValue(String(p.price));}}>{money(p.price)}</button>:<b className="product-price">{money(p.price)}</b>}{isAdmin&&<><button className="icon-btn" title="Modifica prodotto" onClick={()=>{setDraft({...p,price:String(p.price)});setModal("product-edit");}}><Pencil size={16}/></button><button className="icon-btn danger-ghost" title="Rimuovi prodotto" onClick={()=>removeProduct(p)}><Trash2 size={16}/></button></>}{canTakeOrders&&<div className="menu-qty"><button aria-label="Diminuisci quantità" disabled={!cartQty(p.id)} onClick={()=>removeLastCartProduct(p.id)}><Minus size={15}/></button><b>{cartQty(p.id)}</b><button aria-label="Aumenta quantità" onClick={()=>{if(!selectedTable){setNotice("Prima seleziona un tavolo dalla sezione Tavoli.");return;}addToCart(p);}}><Plus size={15}/></button><button className="product-note-trigger" onClick={()=>{if(!selectedTable){setNotice("Prima seleziona un tavolo dalla sezione Tavoli.");return;}if(!cartQty(p.id)){setNotice("Aggiungi prima il prodotto alla comanda, poi potrai inserire la nota.");return;}setDraft({noteProduct:p,note:cart.filter(line=>line.id===p.id).map(line=>line.notes).filter(Boolean).join(" · ")});setModal("product-note");}}><Pencil size={12}/> Nota</button></div>}</div>)}</div>}</section>})}{categories.length===0&&<div className="empty-inline">Nessuna categoria disponibile.</div>}</div>
@@ -362,5 +367,8 @@ function App() {
 }
 
 function SetupMissing(){return <div className="center-screen"><div className="auth-card"><h1>Configura ImpastoDesk</h1><p>Inserisci URL, chiave publishable e ID ristorante nel file <code>.env</code>. Consulta il README incluso nel pacchetto.</p></div></div>}
+
+
+.receipt-row-end{display:flex;align-items:center;gap:10px}.receipt-detail{padding:10px 14px 15px;background:#fafcfb;border-bottom:1px solid #edf0ed}.receipt-detail-title{font-size:10px;font-weight:800;letter-spacing:.7px;color:#7a887f;margin-bottom:8px;text-transform:uppercase}.receipt-line{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:8px 0;border-bottom:1px dashed #e6ece7;font-size:11px}.receipt-line div{display:grid;gap:4px}.receipt-line span{font-size:10px;color:#a06d3d}.receipt-line strong{white-space:nowrap}.receipt-total{display:flex;justify-content:space-between;padding:12px 0;font-size:12px}.receipt-payment-times{display:grid;gap:5px;font-size:10px;color:#7a887f}.receipt-payment-times b{color:#34533e}@media(max-width:700px){.receipt-row-end{gap:6px;flex-direction:column;align-items:flex-end}.receipt-row-end .secondary{padding:7px 9px}}
 
 createRoot(document.getElementById("root")).render(<App/>);
