@@ -166,10 +166,15 @@ function App() {
     const {data,error}=await supabase.auth.signUp({email:email.trim().toLowerCase(),password,options:{emailRedirectTo:window.location.origin,data:{display_name:displayName,requested_role:requestedRole}}});
     if(error){setAuthError(error.message);return;}
     if(data.session){
-      const {error:requestError}=await supabase.rpc("staff_register_request",{p_display_name:displayName||email.split("@")[0],p_requested_role:requestedRole});
-      if(requestError){setAuthError(requestError.message);return;}
+      const bootstrap=await supabase.rpc("create_my_profile",{p_display_name:displayName||email.split("@")[0],p_requested_role:requestedRole});
+      if(bootstrap.data){
+        setNotice(bootstrap.data.role==="admin"?"Primo account creato come amministratore. Ora puoi accedere.":"Account già attivo. Ora puoi accedere.");
+      } else {
+        const {error:requestError}=await supabase.rpc("staff_register_request",{p_display_name:displayName||email.split("@")[0],p_requested_role:requestedRole});
+        if(requestError){setAuthError(requestError.message);return;}
+        setNotice("Richiesta di accesso inviata. Potrai entrare dopo l’approvazione dell’amministratore.");
+      }
       await supabase.auth.signOut();
-      setNotice("Richiesta di accesso inviata. Potrai entrare dopo l’approvazione dell’amministratore.");
     } else {
       setNotice("Registrazione ricevuta. Conferma l’indirizzo email dal messaggio che ti abbiamo inviato; poi accedi: la richiesta verrà inoltrata all’amministratore.");
     }
