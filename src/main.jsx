@@ -369,6 +369,4 @@ function App() {
 function SetupMissing(){return <div className="center-screen"><div className="auth-card"><h1>Configura ImpastoDesk</h1><p>Inserisci URL, chiave publishable e ID ristorante nel file <code>.env</code>. Consulta il README incluso nel pacchetto.</p></div></div>}
 
 
-.receipt-row-end{display:flex;align-items:center;gap:10px}.receipt-detail{padding:10px 14px 15px;background:#fafcfb;border-bottom:1px solid #edf0ed}.receipt-detail-title{font-size:10px;font-weight:800;letter-spacing:.7px;color:#7a887f;margin-bottom:8px;text-transform:uppercase}.receipt-line{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:8px 0;border-bottom:1px dashed #e6ece7;font-size:11px}.receipt-line div{display:grid;gap:4px}.receipt-line span{font-size:10px;color:#a06d3d}.receipt-line strong{white-space:nowrap}.receipt-total{display:flex;justify-content:space-between;padding:12px 0;font-size:12px}.receipt-payment-times{display:grid;gap:5px;font-size:10px;color:#7a887f}.receipt-payment-times b{color:#34533e}@media(max-width:700px){.receipt-row-end{gap:6px;flex-direction:column;align-items:flex-end}.receipt-row-end .secondary{padding:7px 9px}}
-
 createRoot(document.getElementById("root")).render(<App/>);
