@@ -105,6 +105,7 @@ function App() {
   const [authMode,setAuthMode] = useState("login");
   const [authError,setAuthError] = useState("");
   const [notice,setNotice] = useState("");
+  const [pendingKitchenTicket,setPendingKitchenTicket] = useState(null);
   const [active,setActive] = useState("tables");
   const [tables,setTables] = useState([]);
   const [categories,setCategories] = useState([]);
@@ -295,7 +296,7 @@ function App() {
     }
     const payload=cart.map(x=>({order_id:order.id,restaurant_id:restaurantId,menu_item_id:x.id,item_name:x.name,unit_price:x.price,quantity:x.quantity,notes:x.notes||"",sent_at:new Date().toISOString(),kitchen_status:"pending",added_by_name:profile.display_name}));
     const {error}=await supabase.from("order_items").insert(payload);
-    if(error)setNotice(error.message);else {const sentAt=new Date().toISOString();printKitchenTicket({tableNumber:selectedTable.table_number,lines:cart.map(x=>({name:x.name,quantity:x.quantity,notes:x.notes||""})),waiterName:profile.display_name,sentAt});setCart([]);setNotice("Comanda inviata in cucina. Stampa della nuova comanda avviata.");await refresh();}
+    if(error)setNotice(error.message);else {const sentAt=new Date().toISOString();setPendingKitchenTicket({tableNumber:selectedTable.table_number,lines:cart.map(x=>({name:x.name,quantity:x.quantity,notes:x.notes||""})),waiterName:profile.display_name,sentAt});setCart([]);setNotice("Comanda inviata in cucina. Premi “Stampa ticket” per stampare la nuova comanda.");await refresh();}
     setLoading(false);
   };
   const updateKitchen=async(item,status)=>{
@@ -459,7 +460,7 @@ function App() {
     </aside>
     <main className="main">
       <header className="topbar"><div><div className="eyebrow">IMPASTO · GESTIONE RISTORANTE</div><h2>{active==="tables"?"Tavoli e ordini":active==="kitchen"?"Pass cucina":active==="staff"?"Gestione staff":active==="cash"?"Storico pagamenti":"Menu e ordinazioni"}</h2></div><div className="top-actions"><span className="live-pill"><i/> Sincronizzato</span><button className="icon-btn" onClick={refresh} title="Aggiorna"><RefreshCw size={17}/></button><div className="avatar">{(profile.display_name||"U").slice(0,1).toUpperCase()}</div></div></header>
-      {notice&&<div className="notice" onClick={()=>setNotice("")}>{notice}<button><X size={14}/></button></div>}
+      {notice&&<div className="notice" onClick={()=>setNotice("")}><span>{notice}</span>{pendingKitchenTicket&&<button className="primary compact" onClick={e=>{e.stopPropagation();printKitchenTicket(pendingKitchenTicket);setPendingKitchenTicket(null);}}>Stampa ticket</button>}<button><X size={14}/></button></div>}
       {active==="tables"&&<div className="content-grid">
         <section className="panel tables-panel"><div className="section-head"><div><h3>{profile.role==="waiter"?"Seleziona un tavolo":"Situazione sala"}</h3><p className="muted">Seleziona un tavolo per aprire il conto e gestire le comande.</p></div><span className="count-chip">{tables.length} tavoli</span></div>
           {isAdmin&&<div className="table-admin-actions"><button className="secondary compact" onClick={()=>{setDraft({table_number:tables.length+1,seats:4});setModal("table");}}><Plus size={14}/> Nuovo tavolo</button></div>}
