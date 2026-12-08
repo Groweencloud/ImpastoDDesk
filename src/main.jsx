@@ -15,6 +15,85 @@ const supabase = createClient(supabaseUrl || "", supabaseKey || "");
 const money = n => new Intl.NumberFormat("it-IT", {style:"currency",currency:"EUR"}).format(Number(n || 0));
 const roleNames = {admin:"Amministratore",cashier:"Cassa",waiter:"Cameriere",kitchen:"Cucina"};
 
+function printKitchenTicket({tableNumber, lines, waiterName, sentAt}) {
+  const existing = document.getElementById("kitchen-print-ticket");
+  if (existing) existing.remove();
+
+  const ticket = document.createElement("section");
+  ticket.id = "kitchen-print-ticket";
+  ticket.innerHTML = "";
+  const addText = (tag, value, className = "") => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    node.textContent = value;
+    ticket.appendChild(node);
+    return node;
+  };
+
+  addText("div", "IMPASTO · CUCINA", "print-brand");
+  addText("div", "TAVOLO " + tableNumber, "print-table");
+  addText("div", new Date(sentAt).toLocaleString("it-IT", {
+    day: "2-digit", month: "2-digit", year: "numeric",
+    hour: "2-digit", minute: "2-digit"
+  }), "print-date");
+  addText("div", "Cameriere: " + (waiterName || "—"), "print-waiter");
+  const divider = document.createElement("hr");
+  ticket.appendChild(divider);
+
+  lines.forEach(line => {
+    const row = document.createElement("div");
+    row.className = "print-line";
+    const name = document.createElement("strong");
+    name.textContent = line.quantity + " × " + line.name;
+    row.appendChild(name);
+    if (line.notes) {
+      const note = document.createElement("div");
+      note.className = "print-note";
+      note.textContent = "NOTE: " + line.notes;
+      row.appendChild(note);
+    }
+    ticket.appendChild(row);
+  });
+
+  addText("div", "NUOVA COMANDA", "print-footer");
+  const style = document.createElement("style");
+  style.id = "kitchen-print-style";
+  style.textContent = `
+    @media screen { #kitchen-print-ticket { display: none; } }
+    @media print {
+      @page { size: 80mm auto; margin: 3mm; }
+      html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
+      body * { visibility: hidden !important; }
+      #root { display: none !important; }
+      #kitchen-print-ticket, #kitchen-print-ticket * { visibility: visible !important; }
+      #kitchen-print-ticket {
+        display: block !important; position: absolute; left: 0; top: 0;
+        width: 74mm; padding: 0; margin: 0; color: #000;
+        background: #fff; font-family: Arial, sans-serif; font-size: 15pt;
+        line-height: 1.3; font-weight: 600;
+      }
+      #kitchen-print-ticket .print-brand { text-align: center; font-size: 15pt; font-weight: 800; }
+      #kitchen-print-ticket .print-table { text-align: center; font-size: 27pt; font-weight: 900; margin: 5mm 0 2mm; }
+      #kitchen-print-ticket .print-date, #kitchen-print-ticket .print-waiter { text-align: center; font-size: 10pt; }
+      #kitchen-print-ticket hr { border: 0; border-top: 1px dashed #000; margin: 3mm 0; }
+      #kitchen-print-ticket .print-line { margin: 0 0 4mm; font-size: 16pt; break-inside: avoid; }
+      #kitchen-print-ticket .print-line strong { display: block; font-size: 17pt; font-weight: 900; }
+      #kitchen-print-ticket .print-note { margin-top: 1mm; font-size: 13pt; font-weight: 800; }
+      #kitchen-print-ticket .print-footer { text-align: center; font-size: 12pt; font-weight: 900; border-top: 1px dashed #000; padding-top: 3mm; margin-top: 3mm; }
+    }
+  `;
+  document.head.appendChild(style);
+  document.body.appendChild(ticket);
+  const cleanup = () => {
+    ticket.remove();
+    style.remove();
+    window.removeEventListener("afterprint", cleanup);
+  };
+  window.addEventListener("afterprint", cleanup);
+  window.print();
+  window.setTimeout(cleanup, 120000);
+}
+
 function App() {
   const [session,setSession] = useState(null);
   const [profile,setProfile] = useState(null);
@@ -216,7 +295,7 @@ function App() {
     }
     const payload=cart.map(x=>({order_id:order.id,restaurant_id:restaurantId,menu_item_id:x.id,item_name:x.name,unit_price:x.price,quantity:x.quantity,notes:x.notes||"",sent_at:new Date().toISOString(),kitchen_status:"pending",added_by_name:profile.display_name}));
     const {error}=await supabase.from("order_items").insert(payload);
-    if(error)setNotice(error.message);else {setCart([]);setNotice("Comanda inviata in cucina.");await refresh();}
+    if(error)setNotice(error.message);else {const sentAt=new Date().toISOString();printKitchenTicket({tableNumber:selectedTable.table_number,lines:cart.map(x=>({name:x.name,quantity:x.quantity,notes:x.notes||""})),waiterName:profile.display_name,sentAt});setCart([]);setNotice("Comanda inviata in cucina. Stampa della nuova comanda avviata.");await refresh();}
     setLoading(false);
   };
   const updateKitchen=async(item,status)=>{
