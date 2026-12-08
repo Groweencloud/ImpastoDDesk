@@ -16,84 +16,48 @@ const money = n => new Intl.NumberFormat("it-IT", {style:"currency",currency:"EU
 const roleNames = {admin:"Amministratore",cashier:"Cassa",waiter:"Cameriere",kitchen:"Cucina"};
 
 function printKitchenTicket({tableNumber, lines, waiterName, sentAt, footerLabel = "NUOVA COMANDA"}) {
-  const existing = document.getElementById("kitchen-print-ticket");
-  if (existing) existing.remove();
-
-  const ticket = document.createElement("section");
-  ticket.id = "kitchen-print-ticket";
-  ticket.innerHTML = "";
-  const addText = (tag, value, className = "") => {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    node.textContent = value;
-    ticket.appendChild(node);
-    return node;
-  };
-
-  addText("div", "IMPASTO · CUCINA", "print-brand");
-  addText("div", "TAVOLO " + tableNumber, "print-table");
-  addText("div", new Date(sentAt).toLocaleString("it-IT", {
-    day: "2-digit", month: "2-digit", year: "numeric",
-    hour: "2-digit", minute: "2-digit"
-  }), "print-date");
-  addText("div", "Cameriere: " + (waiterName || "—"), "print-waiter");
-  const divider = document.createElement("hr");
-  ticket.appendChild(divider);
-
-  lines.forEach(line => {
-    const row = document.createElement("div");
-    row.className = "print-line";
-    const name = document.createElement("strong");
-    name.textContent = line.quantity + " × " + line.name;
-    row.appendChild(name);
-    if (line.notes) {
-      const note = document.createElement("div");
-      note.className = "print-note";
-      note.textContent = "NOTE: " + line.notes;
-      row.appendChild(note);
-    }
-    ticket.appendChild(row);
+  const printWindow = window.open("", "_blank");
+  if (!printWindow) {
+    window.alert("Il browser ha bloccato l'apertura del ticket. Consenti i popup per ImpastoDesk e riprova.");
+    return false;
+  }
+  const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[char]);
+  const dateLabel = new Date(sentAt || Date.now()).toLocaleString("it-IT", {
+    day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"
   });
-
-  addText("div", footerLabel, "print-footer");
-  const style = document.createElement("style");
-  style.id = "kitchen-print-style";
-  style.textContent = `
-    @media screen { #kitchen-print-ticket { display: none; } }
-    @media print {
-      @page { size: 80mm auto; margin: 3mm; }
-      html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
-      body * { visibility: hidden !important; }
-      #root { display: none !important; }
-      #kitchen-print-ticket, #kitchen-print-ticket * { visibility: visible !important; }
-      #kitchen-print-ticket {
-        display: block !important; position: absolute; left: 0; top: 0;
-        width: 74mm; padding: 0; margin: 0; color: #000;
-        background: #fff; font-family: Arial, sans-serif; font-size: 15pt;
-        line-height: 1.3; font-weight: 600;
-      }
-      #kitchen-print-ticket .print-brand { text-align: center; font-size: 15pt; font-weight: 800; }
-      #kitchen-print-ticket .print-table { text-align: center; font-size: 27pt; font-weight: 900; margin: 5mm 0 2mm; }
-      #kitchen-print-ticket .print-date, #kitchen-print-ticket .print-waiter { text-align: center; font-size: 10pt; }
-      #kitchen-print-ticket hr { border: 0; border-top: 1px dashed #000; margin: 3mm 0; }
-      #kitchen-print-ticket .print-line { margin: 0 0 4mm; font-size: 16pt; break-inside: avoid; }
-      #kitchen-print-ticket .print-line strong { display: block; font-size: 17pt; font-weight: 900; }
-      #kitchen-print-ticket .print-note { margin-top: 1mm; font-size: 13pt; font-weight: 800; }
-      #kitchen-print-ticket .print-footer { text-align: center; font-size: 12pt; font-weight: 900; border-top: 1px dashed #000; padding-top: 3mm; margin-top: 3mm; }
-    }
-  `;
-  document.head.appendChild(style);
-  document.body.appendChild(ticket);
-  const cleanup = () => {
-    ticket.remove();
-    style.remove();
-    window.removeEventListener("afterprint", cleanup);
-  };
-  window.addEventListener("afterprint", cleanup);
-  window.print();
-  window.setTimeout(cleanup, 120000);
+  const rows = (lines || []).map(line =>
+    '<article class="line"><strong>' + escapeHtml(line.quantity) + ' × ' + escapeHtml(line.name) + '</strong>' +
+    (line.notes ? '<div class="note">NOTE: ' + escapeHtml(line.notes) + '</div>' : '') + '</article>'
+  ).join("");
+  const page = [
+    '<!doctype html><html lang="it"><head><meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<title>Ticket tavolo ' + escapeHtml(tableNumber) + '</title><style>',
+    '*{box-sizing:border-box}body{margin:0;padding:18px;color:#000;background:#eee;font-family:Arial,sans-serif}',
+    '.ticket{width:80mm;max-width:100%;margin:0 auto;padding:5mm 3mm;background:#fff;font-size:15pt;line-height:1.3;font-weight:600}',
+    '.brand,.date,.waiter,.footer{text-align:center}.brand{font-size:15pt;font-weight:800}',
+    '.table{text-align:center;font-size:27pt;font-weight:900;margin:5mm 0 2mm}.date,.waiter{font-size:10pt}',
+    'hr{border:0;border-top:1px dashed #000;margin:3mm 0}.line{margin:0 0 4mm;font-size:16pt;break-inside:avoid}',
+    '.line strong{display:block;font-size:17pt;font-weight:900}.note{margin-top:1mm;font-size:13pt;font-weight:800}',
+    '.footer{font-size:12pt;font-weight:900;border-top:1px dashed #000;padding-top:3mm;margin-top:3mm}',
+    '.print-action{display:block;width:min(80mm,100%);margin:16px auto;padding:14px;border:0;border-radius:8px;background:#171717;color:#fff;font-size:16px;font-weight:700}',
+    '.help{max-width:80mm;margin:0 auto 18px;text-align:center;color:#333;font-size:14px}',
+    '@page{size:80mm auto;margin:3mm}@media print{body{padding:0;background:#fff}.ticket{width:74mm;max-width:none;margin:0;padding:0}.print-action,.help{display:none!important}}',
+    '</style></head><body><main class="ticket">',
+    '<div class="brand">IMPASTO · CUCINA</div><div class="table">TAVOLO ' + escapeHtml(tableNumber) + '</div>',
+    '<div class="date">' + escapeHtml(dateLabel) + '</div><div class="waiter">Cameriere: ' + escapeHtml(waiterName || "—") + '</div><hr>',
+    rows, '<div class="footer">' + escapeHtml(footerLabel) + '</div></main>',
+    '<p class="help">Controlla il ticket. Premi “Stampa ticket” per aprire le opzioni di stampa del dispositivo.</p>',
+    '<button class="print-action" onclick="window.print()">Stampa ticket</button></body></html>'
+  ].join("");
+  printWindow.document.open();
+  printWindow.document.write(page);
+  printWindow.document.close();
+  printWindow.focus();
+  return true;
 }
-
 function App() {
   const [session,setSession] = useState(null);
   const [profile,setProfile] = useState(null);
@@ -296,7 +260,7 @@ function App() {
     }
     const payload=cart.map(x=>({order_id:order.id,restaurant_id:restaurantId,menu_item_id:x.id,item_name:x.name,unit_price:x.price,quantity:x.quantity,notes:x.notes||"",sent_at:new Date().toISOString(),kitchen_status:"pending",added_by_name:profile.display_name}));
     const {error}=await supabase.from("order_items").insert(payload);
-    if(error)setNotice(error.message);else {const sentAt=new Date().toISOString();setPendingKitchenTicket({tableNumber:selectedTable.table_number,lines:cart.map(x=>({name:x.name,quantity:x.quantity,notes:x.notes||""})),waiterName:profile.display_name,sentAt});setCart([]);setNotice("Comanda inviata in cucina. Premi “Stampa ticket” per stampare la nuova comanda.");await refresh();}
+    if(error)setNotice(error.message);else {const sentAt=new Date().toISOString();const ticketOpened=printKitchenTicket({tableNumber:selectedTable.table_number,lines:cart.map(x=>({name:x.name,quantity:x.quantity,notes:x.notes||""})),waiterName:profile.display_name,sentAt});setCart([]);setNotice(ticketOpened?"Ticket aperto in una nuova scheda. Premi “Stampa ticket” nella scheda per stampare.":"Comanda inviata, ma il browser ha bloccato l’apertura del ticket.");await refresh();}
     setLoading(false);
   };
   const updateKitchen=async(item,status)=>{
@@ -460,7 +424,7 @@ function App() {
     </aside>
     <main className="main">
       <header className="topbar"><div><div className="eyebrow">IMPASTO · GESTIONE RISTORANTE</div><h2>{active==="tables"?"Tavoli e ordini":active==="kitchen"?"Pass cucina":active==="staff"?"Gestione staff":active==="cash"?"Storico pagamenti":"Menu e ordinazioni"}</h2></div><div className="top-actions"><span className="live-pill"><i/> Sincronizzato</span><button className="icon-btn" onClick={refresh} title="Aggiorna"><RefreshCw size={17}/></button><div className="avatar">{(profile.display_name||"U").slice(0,1).toUpperCase()}</div></div></header>
-      {notice&&<div className="notice" onClick={()=>setNotice("")}><span>{notice}</span>{pendingKitchenTicket&&<button className="primary compact" onClick={e=>{e.stopPropagation();printKitchenTicket(pendingKitchenTicket);setPendingKitchenTicket(null);}}>Stampa ticket</button>}<button><X size={14}/></button></div>}
+      {notice&&<div className="notice" onClick={()=>setNotice("")}><span>{notice}</span><button><X size={14}/></button></div>}
       {active==="tables"&&<div className="content-grid">
         <section className="panel tables-panel"><div className="section-head"><div><h3>{profile.role==="waiter"?"Seleziona un tavolo":"Situazione sala"}</h3><p className="muted">Seleziona un tavolo per aprire il conto e gestire le comande.</p></div><span className="count-chip">{tables.length} tavoli</span></div>
           {isAdmin&&<div className="table-admin-actions"><button className="secondary compact" onClick={()=>{setDraft({table_number:tables.length+1,seats:4});setModal("table");}}><Plus size={14}/> Nuovo tavolo</button></div>}
@@ -474,7 +438,7 @@ function App() {
             {currentItems.length>0?<div className="order-lines">{currentItems.map(i=><div className="order-line" key={i.id}><div className="line-main"><b>{i.quantity} × {i.item_name}</b><span>{i.notes||" "}{i.added_by_name? ` · aggiunto da ${i.added_by_name}`:""}{i.modified_by_name? ` · modificato da ${i.modified_by_name}`:""}</span></div><div className="line-end"><b>{money(i.unit_price*i.quantity)}</b>{isAdmin&&<div className="qty"><button onClick={()=>editItemQty(i,-1)}><Minus size={12}/></button><button onClick={()=>editItemQty(i,1)}><Plus size={12}/></button></div>}</div></div>)}</div>:<div className="empty-inline">Ancora nessuna ordinazione per questo tavolo.</div>}
             {cart.length>0&&<div className="cart-box"><div className="eyebrow">NUOVA COMANDA</div>{cart.map(x=><div className="cart-product" key={x.cartKey}><div className="order-line"><div className="line-main"><b>{x.name}</b><span>{money(x.price)} cad.</span></div><div className="qty"><button onClick={()=>updateCartLineQty(x.cartKey,-1)}><Minus size={13}/></button><b>{x.quantity}</b><button onClick={()=>updateCartLineQty(x.cartKey,1)}><Plus size={13}/></button></div></div><input className="cart-product-note" aria-label={`Note per ${x.name}`} value={x.notes||""} onChange={e=>updateCartNote(x.cartKey,e.target.value)} placeholder="Aggiungi una nota per questo prodotto…"/></div>)}</div>}
             <div className="total-box"><span>Totale ordine</span><b>{money(total+cart.reduce((s,x)=>s+x.price*x.quantity,0))}</b></div>
-            <div className="order-actions"><button className="secondary" onClick={()=>setActive("menu")}><Plus size={16}/> Aggiungi prodotti</button>{isAdmin&&currentOrder&&currentItems.length>0&&<button className="secondary" onClick={()=>printKitchenTicket({tableNumber:selectedTable.table_number,lines:currentItems.map(i=>({name:i.item_name,quantity:i.quantity,notes:i.notes||""})),waiterName:currentItems.find(i=>i.added_by_name)?.added_by_name||currentOrder.opened_by_name,sentAt:currentItems.map(i=>i.sent_at).filter(Boolean).sort()[0]||currentOrder.opened_at,footerLabel:"RISTAMPA COMANDA"})}><Printer size={16}/> Ristampa comanda</button>}{cart.length>0&&<button className="primary" disabled={loading} onClick={sendOrder}><Send size={16}/> Invia in cucina</button>}</div>
+            <div className="order-actions"><button className="secondary" onClick={()=>setActive("menu")}><Plus size={16}/> Aggiungi prodotti</button>{isAdmin&&currentOrder&&currentItems.length>0&&<button className="secondary" onClick={()=>{const opened=printKitchenTicket({tableNumber:selectedTable.table_number,lines:currentItems.map(i=>({name:i.item_name,quantity:i.quantity,notes:i.notes||""})),waiterName:currentItems.find(i=>i.added_by_name)?.added_by_name||currentOrder.opened_by_name,sentAt:currentItems.map(i=>i.sent_at).filter(Boolean).sort()[0]||currentOrder.opened_at,footerLabel:"RISTAMPA COMANDA"});setNotice(opened?"Ticket aperto in una nuova scheda. Premi “Stampa ticket” nella scheda per stampare.":"Il browser ha bloccato l’apertura del ticket.");}}><Printer size={16}/> Ristampa comanda</button>}{cart.length>0&&<button className="primary" disabled={loading} onClick={sendOrder}><Send size={16}/> Invia in cucina</button>}</div>
             {profile.role!=="waiter"&&currentOrder&&<div className="payment-box"><div className="payment-row"><span>Pagato</span><b>{money(paid)}</b></div><div className="payment-row due"><span>Da pagare</span><b>{money(due)}</b></div><select value={draft.method||"cash"} onChange={e=>setDraft({...draft,method:e.target.value})}><option value="cash">Contanti</option><option value="card">Carta</option><option value="other">Altro</option></select><button className="primary full" disabled={due<=0} onClick={payAndClose}><CircleDollarSign size={17}/> Incassa e libera tavolo</button></div>}
           </>}
         </section>
