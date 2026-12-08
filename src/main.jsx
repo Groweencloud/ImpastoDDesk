@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { createClient } from "@supabase/supabase-js";
 import {
   LayoutDashboard, Utensils, ChefHat, Wallet, Settings, LogOut, Plus, Minus,
-  Trash2, Search, Send, Check, Clock3, CircleDollarSign, Users, Pencil, X,
+  Trash2, Search, Send, Check, Clock3, CircleDollarSign, Users, Pencil, X, Printer,
   Menu as MenuIcon, RefreshCw, ReceiptText, ChevronRight, PackagePlus
 } from "lucide-react";
 import "./style.css";
@@ -15,7 +15,7 @@ const supabase = createClient(supabaseUrl || "", supabaseKey || "");
 const money = n => new Intl.NumberFormat("it-IT", {style:"currency",currency:"EUR"}).format(Number(n || 0));
 const roleNames = {admin:"Amministratore",cashier:"Cassa",waiter:"Cameriere",kitchen:"Cucina"};
 
-function printKitchenTicket({tableNumber, lines, waiterName, sentAt}) {
+function printKitchenTicket({tableNumber, lines, waiterName, sentAt, footerLabel = "NUOVA COMANDA"}) {
   const existing = document.getElementById("kitchen-print-ticket");
   if (existing) existing.remove();
 
@@ -55,7 +55,7 @@ function printKitchenTicket({tableNumber, lines, waiterName, sentAt}) {
     ticket.appendChild(row);
   });
 
-  addText("div", "NUOVA COMANDA", "print-footer");
+  addText("div", footerLabel, "print-footer");
   const style = document.createElement("style");
   style.id = "kitchen-print-style";
   style.textContent = `
@@ -474,7 +474,7 @@ function App() {
             {currentItems.length>0?<div className="order-lines">{currentItems.map(i=><div className="order-line" key={i.id}><div className="line-main"><b>{i.quantity} × {i.item_name}</b><span>{i.notes||" "}{i.added_by_name? ` · aggiunto da ${i.added_by_name}`:""}{i.modified_by_name? ` · modificato da ${i.modified_by_name}`:""}</span></div><div className="line-end"><b>{money(i.unit_price*i.quantity)}</b>{isAdmin&&<div className="qty"><button onClick={()=>editItemQty(i,-1)}><Minus size={12}/></button><button onClick={()=>editItemQty(i,1)}><Plus size={12}/></button></div>}</div></div>)}</div>:<div className="empty-inline">Ancora nessuna ordinazione per questo tavolo.</div>}
             {cart.length>0&&<div className="cart-box"><div className="eyebrow">NUOVA COMANDA</div>{cart.map(x=><div className="cart-product" key={x.cartKey}><div className="order-line"><div className="line-main"><b>{x.name}</b><span>{money(x.price)} cad.</span></div><div className="qty"><button onClick={()=>updateCartLineQty(x.cartKey,-1)}><Minus size={13}/></button><b>{x.quantity}</b><button onClick={()=>updateCartLineQty(x.cartKey,1)}><Plus size={13}/></button></div></div><input className="cart-product-note" aria-label={`Note per ${x.name}`} value={x.notes||""} onChange={e=>updateCartNote(x.cartKey,e.target.value)} placeholder="Aggiungi una nota per questo prodotto…"/></div>)}</div>}
             <div className="total-box"><span>Totale ordine</span><b>{money(total+cart.reduce((s,x)=>s+x.price*x.quantity,0))}</b></div>
-            <div className="order-actions"><button className="secondary" onClick={()=>setActive("menu")}><Plus size={16}/> Aggiungi prodotti</button>{cart.length>0&&<button className="primary" disabled={loading} onClick={sendOrder}><Send size={16}/> Invia in cucina</button>}</div>
+            <div className="order-actions"><button className="secondary" onClick={()=>setActive("menu")}><Plus size={16}/> Aggiungi prodotti</button>{isAdmin&&currentOrder&&currentItems.length>0&&<button className="secondary" onClick={()=>printKitchenTicket({tableNumber:selectedTable.table_number,lines:currentItems.map(i=>({name:i.item_name,quantity:i.quantity,notes:i.notes||""})),waiterName:currentItems.find(i=>i.added_by_name)?.added_by_name||currentOrder.opened_by_name,sentAt:currentItems.map(i=>i.sent_at).filter(Boolean).sort()[0]||currentOrder.opened_at,footerLabel:"RISTAMPA COMANDA"})}><Printer size={16}/> Ristampa comanda</button>}{cart.length>0&&<button className="primary" disabled={loading} onClick={sendOrder}><Send size={16}/> Invia in cucina</button>}</div>
             {profile.role!=="waiter"&&currentOrder&&<div className="payment-box"><div className="payment-row"><span>Pagato</span><b>{money(paid)}</b></div><div className="payment-row due"><span>Da pagare</span><b>{money(due)}</b></div><select value={draft.method||"cash"} onChange={e=>setDraft({...draft,method:e.target.value})}><option value="cash">Contanti</option><option value="card">Carta</option><option value="other">Altro</option></select><button className="primary full" disabled={due<=0} onClick={payAndClose}><CircleDollarSign size={17}/> Incassa e libera tavolo</button></div>}
           </>}
         </section>
