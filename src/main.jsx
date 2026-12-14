@@ -268,10 +268,6 @@ function App() {
     if(!ticket){setNotice("Anteprima della comanda non disponibile.");return;}
     const printWindow=window.open("","_blank","width=420,height=640");
     if(!printWindow){setNotice("Consenti i popup per stampare la comanda.");return;}
-    printWindow.onload=()=>{
-      printWindow.focus();
-      printWindow.print();
-    };
     printWindow.onafterprint=()=>printWindow.close();
     printWindow.document.open();
     printWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Comanda cucina</title><style>
@@ -289,6 +285,12 @@ function App() {
       .print-footer{text-align:center;font-size:12px;font-weight:900;border-top:1px dashed #777;padding-top:12px;margin-top:12px}
     </style></head><body>${ticket.outerHTML}</body></html>`);
     printWindow.document.close();
+    printWindow.focus();
+    // L'about:blank può avere già emesso load prima di document.write:
+    // attendiamo il completamento del layout e poi apriamo il dialogo nativo.
+    window.setTimeout(()=>{
+      if(!printWindow.closed) printWindow.print();
+    },500);
   };
 
   const updateKitchen=async(item,status)=>{
