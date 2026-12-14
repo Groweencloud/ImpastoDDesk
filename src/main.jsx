@@ -92,9 +92,9 @@ function App() {
     return ()=>{alive=false;};
   },[session]);
 
-  const refresh = async () => {
+  const refresh = async (showLoading=true) => {
     if(!profile) return;
-    setLoading(true);
+    if(showLoading)setLoading(true);
     const [t,c,p,o,pay,closed,ledger] = await Promise.all([
       supabase.from("dining_tables").select("*").eq("restaurant_id",restaurantId).eq("is_active",true).order("table_number"),
       supabase.from("menu_categories").select("*").eq("restaurant_id",restaurantId).eq("is_active",true).order("sort_order"),
@@ -118,7 +118,7 @@ function App() {
     setTables(t.data||[]);setCategories(c.data||[]);setProducts(p.data||[]);
     setOrders(o.data||[]);setItems(i.data||[]);setPayments(pay.data||[]);setClosedOrders(closed.data||[]);setDailyClosings(ledger.data||[]);
     if(profile.role==="admin"){const staff=await supabase.from("staff_profiles").select("*").eq("restaurant_id",restaurantId).order("display_name");setStaffProfiles(staff.data||[]);}
-    setLoading(false);
+    if(showLoading)setLoading(false);
   };
 
   useEffect(()=>{if(profile)setActive(profile.role==="kitchen"?"kitchen":"tables");},[profile]);
@@ -234,8 +234,8 @@ function App() {
     setCart([]);
     setTicketPreview({tableNumber,lines:ticketLines,waiterName,sentAt});
     setNotice("Comanda inviata in cucina. Puoi stampare il promemoria oppure continuare senza stampare.");
-    await refresh();
     setLoading(false);
+    refresh(false).catch(error=>setNotice("Comanda inviata. Aggiornamento tavoli non riuscito: "+(error?.message||"riprova con Aggiorna.")));
   };
   const updateKitchen=async(item,status)=>{
     const {error}=await supabase.from("order_items").update({kitchen_status:status}).eq("id",item.id);
