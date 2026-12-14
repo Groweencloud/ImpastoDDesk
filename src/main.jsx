@@ -263,15 +263,85 @@ function App() {
       setLoading(false);
     }
   };
-  const printKitchenTicket=()=>{
+  const printKitchenTicket=async()=>{
     const ticket=document.querySelector(".kitchen-ticket-print");
     if(!ticket){setNotice("Anteprima della comanda non disponibile.");return;}
-    // Su smartphone non aprire una nuova scheda about:blank:
-    // usa il dialogo di stampa nativo sulla pagina corrente, così l'utente
-    // può chiuderlo e tornare direttamente al gestionale.
     const isMobile=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||window.matchMedia("(max-width: 700px)").matches;
     if(isMobile){
-      window.print();
+      // Nelle web app installate su iOS window.print() può non essere supportato.
+      // Creiamo un PDF leggero e lo passiamo al menu Condividi/Stampa del sistema.
+      const cp1252 = value => {
+        const special = {"€":0x80,"‚":0x82,"ƒ":0x83,"„":0x84,"…":0x85,"†":0x86,"‡":0x87,"ˆ":0x88,"‰":0x89,"Š":0x8a,"‹":0x8b,"Œ":0x8c,"Ž":0x8e,"‘":0x91,"’":0x92,"“":0x93,"”":0x94,"•":0x95,"–":0x96,"—":0x97,"˜":0x98,"™":0x99,"š":0x9a,"›":0x9b,"œ":0x9c,"ž":0x9e,"Ÿ":0x9f};
+        return Array.from(value).map(ch=>{
+          const code=ch.codePointAt(0);
+          if(special[ch]!==undefined)return special[ch];
+          if(code>=32&&code<=126)return code;
+          if(code>=160&&code<=255)return code;
+          return 63;
+        });
+      };
+      const hexText = value => cp1252(value).map(byte=>byte.toString(16).padStart(2,"0")).join("").toUpperCase();
+      const wrap = (value,max=31) => {
+        const words=String(value||"").split(/\s+/);const out=[];let line="";
+        for(const word of words){if(!word)continue;const next=line?line+" "+word:word;if(next.length>max&&line){out.push(line);line=word;}else line=next;}
+        if(line)out.push(line);return out.length?out:[""];
+      };
+      const rows=[
+        {text:"IMPASTO - CUCINA",size:12,bold:true,align:"center",gap:7},
+        {text:"TAVOLO "+ticketPreview.tableNumber,size:22,bold:true,align:"center",gap:5},
+        {text:new Date(ticketPreview.sentAt).toLocaleString("it-IT",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"}),size:9,align:"center",gap:3},
+        {text:"Cameriere: "+(ticketPreview.waiterName||"-"),size:9,align:"center",gap:8},
+        {rule:true,gap:9}
+      ];
+      ticketPreview.lines.forEach(line=>{
+        rows.push({text:line.quantity+" x "+line.name,size:12,bold:true,gap:4});
+        if(line.notes)wrap("NOTE: "+line.notes,34).forEach(text=>rows.push({text,size:9,bold:true,gap:2}));
+        rows.push({gap:5});
+      });
+      rows.push({rule:true,gap:7},{text:"NUOVA COMANDA",size:10,bold:true,align:"center",gap:0});
+      const pageWidth=226.77, margin=12, usable=pageWidth-margin*2;
+      const totalHeight=rows.reduce((sum,row)=>sum+(row.size||0)+(row.gap||0)+(row.rule?1:0),0)+margin*2+10;
+      let y=totalHeight-margin;
+      const commands=["BT","/F1 10 Tf"];
+      rows.forEach(row=>{
+        y-=row.gap||0;
+        if(row.rule){y-=1;commands.push("0.5 w "+margin.toFixed(2)+" "+y.toFixed(2)+" m "+(pageWidth-margin).toFixed(2)+" "+y.toFixed(2)+" l S");continue;}
+        if(!row.text)return;
+        y-=(row.size||10);
+        const textWidth=cp1252(row.text).length*(row.size||10)*0.52;
+        const x=row.align==="center"?Math.max(margin,(pageWidth-textWidth)/2):margin;
+        commands.push("/F1 "+(row.size||10)+" Tf 1 0 0 1 "+x.toFixed(2)+" "+y.toFixed(2)+" Tm <"+hexText(row.text)+"> Tj");
+      });
+      commands.push("ET");
+      const stream=commands.join("\n");
+      const objects=[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 "+pageWidth.toFixed(2)+" "+totalHeight.toFixed(2)+"] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        "<< /Length "+new TextEncoder().encode(stream).length+" >>\nstream\n"+stream+"\nendstream"
+      ];
+      let pdf="%PDF-1.4\n";const offsets=[0];
+      objects.forEach((obj,index)=>{offsets.push(new TextEncoder().encode(pdf).length);pdf+=(index+1)+" 0 obj\n"+obj+"\nendobj\n";});
+      const xref=new TextEncoder().encode(pdf).length;
+      pdf+="xref\n0 "+(objects.length+1)+"\n0000000000 65535 f \n";
+      offsets.slice(1).forEach(offset=>pdf+=String(offset).padStart(10,"0")+" 00000 n \n");
+      pdf+="trailer\n<< /Size "+(objects.length+1)+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF";
+      const file=new File([new TextEncoder().encode(pdf)],"comanda-tavolo-"+ticketPreview.tableNumber+".pdf",{type:"application/pdf"});
+      try{
+        if(navigator.share&&navigator.canShare&&navigator.canShare({files:[file]})){
+          await navigator.share({files:[file],title:"Comanda cucina"});
+          return;
+        }
+      }catch(error){
+        if(error?.name==="AbortError")return;
+        setNotice("Non è stato possibile aprire la condivisione. Scarica il PDF per stamparlo.");
+      }
+      const url=URL.createObjectURL(file);
+      const link=document.createElement("a");link.href=url;link.download=file.name;link.style.display="none";
+      document.body.appendChild(link);link.click();link.remove();
+      window.setTimeout(()=>URL.revokeObjectURL(url),60000);
+      setNotice("PDF della comanda scaricato. Aprilo e scegli Stampa.");
       return;
     }
     const printWindow=window.open("","_blank","width=420,height=640");
@@ -295,11 +365,7 @@ function App() {
     </style></head><body>${ticket.outerHTML}</body></html>`);
     printWindow.document.close();
     printWindow.focus();
-    // L'about:blank può avere già emesso load prima di document.write:
-    // attendiamo il completamento del layout e poi apriamo il dialogo nativo.
-    window.setTimeout(()=>{
-      if(!printWindow.closed) printWindow.print();
-    },500);
+    window.setTimeout(()=>{if(!printWindow.closed)printWindow.print();},500);
   };
 
   const updateKitchen=async(item,status)=>{
