@@ -94,16 +94,19 @@ function App() {
   const refresh = async () => {
     if(!profile) return;
     setLoading(true);
-    const [t,c,p,o,i,pay,closed,ledger] = await Promise.all([
+    const [t,c,p,o,pay,closed,ledger] = await Promise.all([
       supabase.from("dining_tables").select("*").eq("restaurant_id",restaurantId).eq("is_active",true).order("table_number"),
       supabase.from("menu_categories").select("*").eq("restaurant_id",restaurantId).eq("is_active",true).order("sort_order"),
       supabase.from("menu_items").select("*").eq("restaurant_id",restaurantId).eq("is_active",true).order("sort_order"),
       supabase.from("orders").select("*").eq("restaurant_id",restaurantId).in("status",["open","in_kitchen","ready","served"]).order("opened_at"),
-      supabase.from("order_items").select("*").eq("restaurant_id",restaurantId).order("created_at"),
       supabase.from("payments").select("*").eq("restaurant_id",restaurantId).order("paid_at"),
       supabase.from("orders").select("*,dining_tables(table_number)").eq("restaurant_id",restaurantId).eq("status","closed").order("closed_at",{ascending:false}),
       supabase.from("daily_closings").select("*").eq("restaurant_id",restaurantId).order("business_date",{ascending:false})
     ]);
+    const orderIds=[...(o.data||[]),...(closed.data||[])].map(order=>order.id);
+    const i=orderIds.length
+      ? await supabase.from("order_items").select("*").in("order_id",orderIds).order("created_at")
+      : {data:[],error:null};
     const errors=[t,c,p,o,i,pay,closed,ledger].filter(x=>x.error);
     if(errors.length) setNotice(errors[0].error.message);
     setTables(t.data||[]);setCategories(c.data||[]);setProducts(p.data||[]);
@@ -128,7 +131,7 @@ function App() {
 
   const activeOrders=orders.filter(o=>o.status!=="closed"&&o.status!=="cancelled");
   const orderForTable = tableId => activeOrders.find(o=>o.table_id===tableId);
-  const currentOrder = selectedOrder ? orders.find(o=>o.id===selectedOrder) : (selectedTable ? orderForTable(selectedTable.id) : null);
+  const currentOrder = (selectedOrder ? orders.find(o=>o.id===selectedOrder) : null) || (selectedTable ? orderForTable(selectedTable.id) : null);
   const currentItems = currentOrder ? items.filter(i=>i.order_id===currentOrder.id && i.kitchen_status!=="cancelled") : [];
   const total = currentItems.reduce((s,i)=>s+Number(i.unit_price)*Number(i.quantity),0);
   const paid = currentOrder ? payments.filter(p=>p.order_id===currentOrder.id).reduce((s,p)=>s+Number(p.amount),0) : 0;
