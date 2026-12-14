@@ -270,19 +270,20 @@ function App() {
     if(!printWindow){setNotice("Consenti i popup per stampare la comanda.");return;}
     printWindow.onafterprint=()=>printWindow.close();
     printWindow.document.open();
-    printWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Comanda cucina</title><style>
-      @page{size:80mm auto;margin:3mm}
+    printWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Comanda cucina</title><style>
+      @page{size:80mm auto;margin:0}
       *{box-sizing:border-box}
-      html,body{margin:0;padding:0;width:74mm;background:#fff;color:#111;font-family:Arial,sans-serif}
-      .kitchen-ticket-print{display:block;width:74mm;margin:0;padding:0;border:0;background:#fff;color:#111;font-family:Arial,sans-serif}
-      .print-brand{text-align:center;font-size:13px;font-weight:800;letter-spacing:1px}
-      .print-table{text-align:center;font-size:25pt;font-weight:900;margin:15px 0 5px}
-      .print-date,.print-waiter{text-align:center;font-size:11px;margin-top:3px}
-      hr{border:0;border-top:1px dashed #777;margin:14px 0}
-      .print-line{margin:0 0 13px;font-size:14pt;overflow-wrap:anywhere;break-inside:avoid}
-      .print-line strong{display:block;font-size:16pt;font-weight:900}
-      .print-note{margin-top:5px;font-size:12pt;font-weight:800}
-      .print-footer{text-align:center;font-size:12px;font-weight:900;border-top:1px dashed #777;padding-top:12px;margin-top:12px}
+      html,body{margin:0;padding:0;width:72mm;min-width:72mm;background:#fff;color:#000;font-family:Arial,Helvetica,sans-serif}
+      body{margin:0 auto;padding:2mm 0}
+      .kitchen-ticket-print{display:block;width:72mm;max-width:72mm;margin:0;padding:0;background:#fff;color:#000;font-family:Arial,Helvetica,sans-serif}
+      .print-brand{text-align:center;font-size:12pt;font-weight:900;letter-spacing:.7px;margin:0 0 2mm}
+      .print-table{text-align:center;font-size:23pt;line-height:1.05;font-weight:900;margin:3mm 0 1.5mm;overflow-wrap:anywhere}
+      .print-date,.print-waiter{text-align:center;font-size:9pt;line-height:1.3;margin-top:1mm}
+      hr{border:0;border-top:1px dashed #000;margin:3mm 0}
+      .print-line{display:block;width:100%;margin:0 0 3mm;padding:0;font-size:13pt;line-height:1.2;font-weight:700;overflow-wrap:anywhere;word-break:normal;break-inside:avoid}
+      .print-line strong{display:block;width:100%;font-size:14pt;line-height:1.2;font-weight:900;overflow-wrap:anywhere}
+      .print-note{margin-top:1.5mm;font-size:10pt;line-height:1.25;font-weight:700;white-space:pre-wrap;overflow-wrap:anywhere}
+      .print-footer{text-align:center;font-size:10pt;font-weight:900;border-top:1px dashed #000;padding-top:2.5mm;margin-top:2mm}
     </style></head><body>${ticket.outerHTML}</body></html>`);
     printWindow.document.close();
     printWindow.focus();
