@@ -130,7 +130,7 @@ function App() {
 
   const activeOrders=orders.filter(o=>o.status!=="closed"&&o.status!=="cancelled");
   const orderForTable = tableId => activeOrders.find(o=>o.table_id===tableId);
-  const currentOrder = selectedOrder ? orders.find(o=>o.id===selectedOrder) : (selectedTable ? orderForTable(selectedTable.id) : null);
+  const currentOrder = (selectedOrder ? orders.find(o=>o.id===selectedOrder) : null) || (selectedTable ? orderForTable(selectedTable.id) : null);
   const currentItems = currentOrder ? items.filter(i=>i.order_id===currentOrder.id && i.kitchen_status!=="cancelled") : [];
   const total = currentItems.reduce((s,i)=>s+Number(i.unit_price)*Number(i.quantity),0);
   const paid = currentOrder ? payments.filter(p=>p.order_id===currentOrder.id).reduce((s,p)=>s+Number(p.amount),0) : 0;
@@ -229,12 +229,21 @@ function App() {
         if(createdOrder) await supabase.from("orders").delete().eq("id",order.id).eq("restaurant_id",restaurantId);
         throw itemError;
       }
+      // Conferma dal database prima di svuotare il carrello: il tavolo non deve mai
+      // restare occupato senza righe d'ordine visibili.
+      let confirmedItems=insertedItems||[];
+      if(confirmedItems.length!==payload.length){
+        const check=await supabase.from("order_items").select("*").eq("order_id",order.id).in("sent_at",[sentAt]);
+        if(check.error) throw check.error;
+        confirmedItems=check.data||[];
+      }
+      if(confirmedItems.length!==payload.length) throw new Error("Ordine non confermato: prodotti non tutti registrati. Il carrello è stato mantenuto.");
       setSelectedOrder(order.id);
       setOrders(prev=>prev.some(o=>o.id===order.id)?prev.map(o=>o.id===order.id?order:o):[...prev,order]);
-      setItems(prev=>[...prev,...(insertedItems||[])]);
+      setItems(prev=>[...prev.filter(i=>!confirmedItems.some(n=>n.id===i.id)),...confirmedItems]);
       setCart([]);
       setTicketPreview({tableNumber:selectedTable.table_number,lines:cartToSend.map(x=>({name:x.name,quantity:x.quantity,notes:x.notes||""})),waiterName:profile.display_name,sentAt,footerLabel:"NUOVA COMANDA"});
-      setNotice("Comanda salvata. Puoi chiudere l’anteprima: l’ordine resta registrato.");
+      setNotice("Comanda salvata correttamente. Puoi continuare senza stampare.");
       await refresh();
     } catch(error) {
       setNotice("Non è stato possibile salvare la comanda: "+(error?.message||"errore sconosciuto"));
