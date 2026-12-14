@@ -248,7 +248,7 @@ function App() {
       const payload=cart.map(x=>({
         order_id:order.id,restaurant_id:restaurantId,menu_item_id:x.id,
         item_name:x.name,unit_price:x.price,quantity:x.quantity,notes:x.notes||"",
-        sent_at,kitchen_status:"pending",added_by_name:profile.display_name
+        sent_at:sentAt,kitchen_status:"pending",added_by_name:profile.display_name
       }));
       const {error}=await supabase.from("order_items").insert(payload);
       if(error)throw new Error("Salvataggio prodotti: "+error.message);
