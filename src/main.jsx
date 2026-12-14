@@ -104,9 +104,14 @@ function App() {
       supabase.from("daily_closings").select("*").eq("restaurant_id",restaurantId).order("business_date",{ascending:false})
     ]);
     const orderIds=[...new Set([...(o.data||[]),...(closed.data||[])].map(order=>order.id))];
-    const i=orderIds.length
-      ? await supabase.from("order_items").select("*").in("order_id",orderIds).order("created_at")
-      : {data:[],error:null};
+    const itemResults=await Promise.all(orderIds.map(orderId=>
+      supabase.from("order_items").select("*").eq("order_id",orderId).order("created_at")
+    ));
+    const itemErrors=itemResults.filter(result=>result.error);
+    const i={
+      data:itemResults.flatMap(result=>result.data||[]),
+      error:itemErrors[0]?.error||null
+    };
     const errors=[t,c,p,o,i,pay,closed,ledger].filter(x=>x.error);
     if(errors.length) setNotice(errors[0].error.message);
     setTables(t.data||[]);setCategories(c.data||[]);setProducts(p.data||[]);
