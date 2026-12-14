@@ -131,3 +131,5 @@
   .kitchen-ticket-print .print-line strong{font-size:16pt!important}
   .kitchen-ticket-print .print-note{font-size:12pt!important}
 }
+
+.ticket-pdf-fallback{display:grid;gap:10px;margin-top:12px;padding:12px;border:1px solid #e3ebe4;border-radius:10px;background:#f7faf7}.ticket-pdf-fallback p{margin:0;color:#53675a;font-size:12px;line-height:1.5}.ticket-pdf-fallback a{display:block;text-align:center;text-decoration:none;padding:12px;border-radius:9px;font-weight:800}
