@@ -266,6 +266,14 @@ function App() {
   const printKitchenTicket=()=>{
     const ticket=document.querySelector(".kitchen-ticket-print");
     if(!ticket){setNotice("Anteprima della comanda non disponibile.");return;}
+    // Su smartphone non aprire una nuova scheda about:blank:
+    // usa il dialogo di stampa nativo sulla pagina corrente, così l'utente
+    // può chiuderlo e tornare direttamente al gestionale.
+    const isMobile=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||window.matchMedia("(max-width: 700px)").matches;
+    if(isMobile){
+      window.print();
+      return;
+    }
     const printWindow=window.open("","_blank","width=420,height=640");
     if(!printWindow){setNotice("Consenti i popup per stampare la comanda.");return;}
     printWindow.onafterprint=()=>printWindow.close();
