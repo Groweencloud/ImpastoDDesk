@@ -219,23 +219,49 @@ function App() {
     const ticketLines=cart.map(x=>({name:x.name,quantity:x.quantity,notes:x.notes||""}));
     const waiterName=profile.display_name;
     const sentAt=new Date().toISOString();
-    setLoading(true);let order=currentOrder;
-    if(!order){
-      const {data,error}=await supabase.from("orders").insert({restaurant_id:restaurantId,table_id:selectedTable.id,opened_by:session.user.id,opened_by_name:profile.display_name,status:"open"}).select().single();
-      if(error?.code==="23505"){
-        const existing=await supabase.from("orders").select("*").eq("restaurant_id",restaurantId).eq("table_id",selectedTable.id).in("status",["open","in_kitchen","ready","served"]).maybeSingle();
-        if(existing.error||!existing.data){setNotice(existing.error?.message||error.message);setLoading(false);return;} order=existing.data;
-      } else if(error){setNotice(error.message);setLoading(false);return;} else {order=data;}
-      setSelectedOrder(order.id);
+    let stage="preparazione";
+    setLoading(true);
+    try {
+      let order=currentOrder;
+      if(!order){
+        stage="creazione ordine";
+        const {data,error}=await supabase.from("orders").insert({
+          restaurant_id:restaurantId,table_id:selectedTable.id,
+          opened_by:session.user.id,opened_by_name:profile.display_name,status:"open"
+        }).select().single();
+        if(error?.code==="23505"){
+          const existing=await supabase.from("orders").select("*")
+            .eq("restaurant_id",restaurantId).eq("table_id",selectedTable.id)
+            .in("status",["open","in_kitchen","ready","served"]).maybeSingle();
+          if(existing.error)throw new Error("Ricerca ordine esistente: "+existing.error.message);
+          if(!existing.data)throw new Error("Ordine già presente ma non recuperabile. "+error.message);
+          order=existing.data;
+        } else if(error) {
+          throw new Error("Creazione ordine: "+error.message);
+        } else {
+          order=data;
+        }
+        if(!order?.id)throw new Error("Il database non ha restituito l'ID dell'ordine.");
+        setSelectedOrder(order.id);
+      }
+      stage="salvataggio prodotti";
+      const payload=cart.map(x=>({
+        order_id:order.id,restaurant_id:restaurantId,menu_item_id:x.id,
+        item_name:x.name,unit_price:x.price,quantity:x.quantity,notes:x.notes||"",
+        sent_at,kitchen_status:"pending",added_by_name:profile.display_name
+      }));
+      const {error}=await supabase.from("order_items").insert(payload);
+      if(error)throw new Error("Salvataggio prodotti: "+error.message);
+
+      setCart([]);
+      setTicketPreview({tableNumber,lines:ticketLines,waiterName,sentAt});
+      setNotice("Comanda inviata in cucina. Puoi stampare il promemoria oppure continuare senza stampare.");
+      refresh(false).catch(error=>setNotice("Comanda inviata. Aggiornamento tavoli non riuscito: "+(error?.message||"riprova.")));
+    } catch(error) {
+      setNotice("Invio non completato ("+stage+"): "+(error?.message||"errore imprevisto"));
+    } finally {
+      setLoading(false);
     }
-    const payload=cart.map(x=>({order_id:order.id,restaurant_id:restaurantId,menu_item_id:x.id,item_name:x.name,unit_price:x.price,quantity:x.quantity,notes:x.notes||"",sent_at,kitchen_status:"pending",added_by_name:profile.display_name}));
-    const {error}=await supabase.from("order_items").insert(payload);
-    if(error){setNotice(error.message);setLoading(false);return;}
-    setCart([]);
-    setTicketPreview({tableNumber,lines:ticketLines,waiterName,sentAt});
-    setNotice("Comanda inviata in cucina. Puoi stampare il promemoria oppure continuare senza stampare.");
-    setLoading(false);
-    refresh(false).catch(error=>setNotice("Comanda inviata. Aggiornamento tavoli non riuscito: "+(error?.message||"riprova con Aggiorna.")));
   };
   const updateKitchen=async(item,status)=>{
     const {error}=await supabase.from("order_items").update({kitchen_status:status}).eq("id",item.id);
