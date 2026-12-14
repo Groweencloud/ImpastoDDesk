@@ -305,7 +305,7 @@ function App() {
       const commands=["BT","/F1 10 Tf"];
       rows.forEach(row=>{
         y-=row.gap||0;
-        if(row.rule){y-=1;commands.push("0.5 w "+margin.toFixed(2)+" "+y.toFixed(2)+" m "+(pageWidth-margin).toFixed(2)+" "+y.toFixed(2)+" l S");continue;}
+        if(row.rule){y-=1;commands.push("0.5 w "+margin.toFixed(2)+" "+y.toFixed(2)+" m "+(pageWidth-margin).toFixed(2)+" "+y.toFixed(2)+" l S");return;}
         if(!row.text)return;
         y-=(row.size||10);
         const textWidth=cp1252(row.text).length*(row.size||10)*0.52;
