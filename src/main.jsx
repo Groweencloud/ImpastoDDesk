@@ -104,14 +104,9 @@ function App() {
       supabase.from("daily_closings").select("*").eq("restaurant_id",restaurantId).order("business_date",{ascending:false})
     ]);
     const orderIds=[...new Set([...(o.data||[]),...(closed.data||[])].map(order=>order.id))];
-    const itemResults=await Promise.all(orderIds.map(orderId=>
-      supabase.from("order_items").select("*").eq("order_id",orderId).order("created_at")
-    ));
-    const itemErrors=itemResults.filter(result=>result.error);
-    const i={
-      data:itemResults.flatMap(result=>result.data||[]),
-      error:itemErrors[0]?.error||null
-    };
+    const i=orderIds.length
+      ? await supabase.from("order_items").select("*").in("order_id",orderIds).order("created_at")
+      : {data:[],error:null};
     const errors=[t,c,p,o,i,pay,closed,ledger].filter(x=>x.error);
     if(errors.length) setNotice(errors[0].error.message);
     setTables(t.data||[]);setCategories(c.data||[]);setProducts(p.data||[]);
@@ -323,6 +318,18 @@ function App() {
     const {error}=await supabase.from("menu_categories").update({is_active:false}).eq("id",c.id);
     if(error)setNotice(error.message);else await refresh();
   };
+  const clearTable=async()=>{
+    if(!isAdmin||!selectedTable)return;
+    const label=selectedTable.table_number;
+    if(!confirm(`Svuotare il Tavolo ${label}? Tutti gli articoli e la comanda aperta verranno rimossi senza registrare un incasso. L’operazione non è reversibile.`))return;
+    setLoading(true);
+    const {error}=await supabase.rpc("admin_clear_table",{p_table_id:selectedTable.id});
+    setLoading(false);
+    if(error){setNotice(error.message);return;}
+    setSelectedTable(null);setSelectedOrder(null);setCart([]);setNotice(`Tavolo ${label} svuotato e liberato. Nessun incasso registrato.`);
+    await refresh();
+  };
+
   const payAndClose=async()=>{
     if(!currentOrder||due<=0)return;
     const {data,error}=await supabase.rpc("pay_order",{p_order_id:currentOrder.id,p_method:draft.method||"cash"});
@@ -404,7 +411,8 @@ function App() {
             {cart.length>0&&<div className="cart-box"><div className="eyebrow">NUOVA COMANDA</div>{cart.map(x=><div className="cart-product" key={x.cartKey}><div className="order-line"><div className="line-main"><b>{x.name}</b><span>{money(x.price)} cad.</span></div><div className="qty"><button onClick={()=>updateCartLineQty(x.cartKey,-1)}><Minus size={13}/></button><b>{x.quantity}</b><button onClick={()=>updateCartLineQty(x.cartKey,1)}><Plus size={13}/></button></div></div><input className="cart-product-note" aria-label={`Note per ${x.name}`} value={x.notes||""} onChange={e=>updateCartNote(x.cartKey,e.target.value)} placeholder="Aggiungi una nota per questo prodotto…"/></div>)}</div>}
             <div className="total-box"><span>Totale ordine</span><b>{money(total+cart.reduce((s,x)=>s+x.price*x.quantity,0))}</b></div>
             <div className="order-actions"><button className="secondary" onClick={()=>setActive("menu")}><Plus size={16}/> Aggiungi prodotti</button>}{cart.length>0&&<button className="primary" disabled={loading} onClick={sendOrder}><Send size={16}/> Invia in cucina</button>}</div>
-            {profile.role!=="waiter"&&currentOrder&&<div className="payment-box"><div className="payment-row"><span>Pagato</span><b>{money(paid)}</b></div><div className="payment-row due"><span>Da pagare</span><b>{money(due)}</b></div><select value={draft.method||"cash"} onChange={e=>setDraft({...draft,method:e.target.value})}><option value="cash">Contanti</option><option value="card">Carta</option><option value="other">Altro</option></select><button className="primary full" disabled={due<=0} onClick={payAndClose}><CircleDollarSign size={17}/> Incassa e libera tavolo</button></div>}
+            {profile.role!=="waiter"&&currentOrder&&<div className="payment-box"><div className="payment-row"><span>Pagato</span><b>{money(paid)}</b></div><div className="payment-row due"><span>Da pagare</span><b>{money(due)}</b></div><select value={draft.method||"cash"} onChange={e=>setDraft({...draft,method:e.target.value})}><option value="cash">Contanti</option><option value="card">Carta</option><option value="other">Altro</option></select><button className="primary full" disabled={due<=0||loading} onClick={payAndClose}><CircleDollarSign size={17}/> Incassa e libera tavolo</button></div>}
+            {isAdmin&&<button className="secondary full" style={{marginTop:10}} disabled={loading} onClick={clearTable}><Trash2 size={16}/> Svuota tavolo senza incassare</button>}
           </>}
         </section>
       </div>}
