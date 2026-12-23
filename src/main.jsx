@@ -203,6 +203,14 @@ function App() {
     };
   },[profile,autoPrintEnabled]);
 
+  const testRawBt=()=>{
+    const testText="IMPASTO - TEST STAMPA\\nCollegamento RawBT OK\\n\\n\\n";
+    const bytes=new TextEncoder().encode(testText);
+    let binary="";
+    bytes.forEach(byte=>{binary+=String.fromCharCode(byte);});
+    const base64=btoa(binary);
+    window.location.href="intent:base64,"+base64+"#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;";
+  };
   const toggleAutoPrint=async()=>{
     if(!isAdmin)return;
     const next=!autoPrintEnabled;
@@ -623,7 +631,7 @@ function App() {
       {notice&&<div className="notice" onClick={()=>setNotice("")}><span>{notice}</span><button><X size={14}/></button></div>}
       {active==="tables"&&<div className="content-grid">
         <section className="panel tables-panel"><div className="section-head"><div><h3>{profile.role==="waiter"?"Seleziona un tavolo":"Situazione sala"}</h3><p className="muted">Seleziona un tavolo per aprire il conto e gestire le comande.</p></div><span className="count-chip">{tables.length} tavoli</span></div>
-          {isAdmin&&<><div className="table-admin-actions"><button className="secondary compact" onClick={()=>{setDraft({table_number:tables.length+1,seats:4});setModal("table");}}><Plus size={14}/> Nuovo tavolo</button></div><div className="settings-card" style={{marginTop:14,marginBottom:14}}><div><b>Stampa automatica in cucina</b><p className="muted">Attiva per inoltrare automaticamente al tablet Android le comande inviate dai camerieri. Il tablet deve restare acceso con RawBT configurato.</p><span className={autoPrintEnabled?"status-ok":"status-muted"}>{autoPrintEnabled?"Attiva per tutto il ristorante":"Disattivata"}</span></div><button className={autoPrintEnabled?"secondary":"primary"} disabled={loading} onClick={toggleAutoPrint}>{autoPrintEnabled?"Disattiva":"Attiva stampa automatica"}</button></div></>}
+          {isAdmin&&<><div className="table-admin-actions"><button className="secondary compact" onClick={()=>{setDraft({table_number:tables.length+1,seats:4});setModal("table");}}><Plus size={14}/> Nuovo tavolo</button></div><div className="settings-card" style={{marginTop:14,marginBottom:14}}><div><b>Stampa automatica in cucina</b><p className="muted">Attiva per inoltrare automaticamente al tablet Android le comande inviate dai camerieri. Il tablet deve restare acceso con RawBT configurato.</p><span className={autoPrintEnabled?"status-ok":"status-muted"}>{autoPrintEnabled?"Attiva per tutto il ristorante":"Disattivata"}</span></div><div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="secondary compact" onClick={testRawBt}>Prova collegamento stampante</button><button className={autoPrintEnabled?"secondary":"primary"} disabled={loading} onClick={toggleAutoPrint}>{autoPrintEnabled?"Disattiva":"Attiva stampa automatica"}</button></div></div></>}
           <div className="legend"><span><i className="free"/>Libero</span><span><i className="busy"/>Occupato</span><span><i className="ready"/>Pronto</span></div>
           <div className="table-grid">{tables.map(t=>{const o=orderForTable(t.id);const its=o?items.filter(i=>i.order_id===o.id&&i.kitchen_status!=="cancelled"):[];const ready=its.length>0&&its.every(i=>i.kitchen_status==="ready"||i.kitchen_status==="served");return <div className={`table-wrap ${selectedTable?.id===t.id?"selected":""}`} key={t.id}><button className={`table-tile ${o?(ready?"is-ready":"is-busy"):"is-free"}`} onClick={()=>openTable(t)}><span className="table-icon"><Utensils size={18}/></span><b>{t.table_number}</b><span className="table-state">{o?ready?"Pronto":"Occupato":"Libero"}</span>{o&&<span className="table-sum">{money(its.reduce((s,i)=>s+i.unit_price*i.quantity,0))}</span>}</button>{isAdmin&&<div className="table-tools"><button onClick={()=>{setDraft({...t});setModal("table-edit");}}><Pencil size={12}/></button><button onClick={()=>deactivateTable(t)}><Trash2 size={12}/></button></div>}</div>})}</div>
         </section>
