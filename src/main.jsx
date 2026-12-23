@@ -192,7 +192,7 @@ function App() {
               const result=window.ImpastoPrinter.print(base64);
               if(typeof result==="string" && result.startsWith("ERROR")) throw new Error(result);
             } else {
-              throw new Error("Bridge Android non disponibile: apri ImpastoDesk dall'app ImpastoDesk Stampante.");
+              window.location.href="intent:base64,"+base64+"#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;";
             }
             await new Promise(resolve=>setTimeout(resolve,1400));
           }).catch(error=>console.error("ImpastoDesk stampa automatica:",error));
