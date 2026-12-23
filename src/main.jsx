@@ -188,7 +188,12 @@ function App() {
             const base64=btoa(binary);
             printed=[...printed.filter(value=>value!==key),key].slice(-100);
             localStorage.setItem(printedKey,JSON.stringify(printed));
-            window.location.href="intent:base64,"+base64+"#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;";
+            if(window.ImpastoPrinter?.print){
+              const result=window.ImpastoPrinter.print(base64);
+              if(typeof result==="string" && result.startsWith("ERROR")) throw new Error(result);
+            } else {
+              throw new Error("Bridge Android non disponibile: apri ImpastoDesk dall'app ImpastoDesk Stampante.");
+            }
             await new Promise(resolve=>setTimeout(resolve,1400));
           }).catch(error=>console.error("ImpastoDesk stampa automatica:",error));
         },900);
@@ -209,7 +214,12 @@ function App() {
     let binary="";
     bytes.forEach(byte=>{binary+=String.fromCharCode(byte);});
     const base64=btoa(binary);
-    window.location.href="intent:base64,"+base64+"#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;";
+    if(window.ImpastoPrinter?.print){
+      const result=window.ImpastoPrinter.print(base64);
+      if(typeof result==="string" && result.startsWith("ERROR")) setNotice("Errore RawBT: "+result);
+    } else {
+      window.location.href="intent:base64,"+base64+"#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;";
+    }
   };
   const toggleAutoPrint=async()=>{
     if(!isAdmin)return;
@@ -222,7 +232,7 @@ function App() {
     setNotice(next?"Stampa automatica attivata per tutto il ristorante.":"Stampa automatica disattivata per tutto il ristorante.");
   };
 
-  const hasNativePrinterBridge=/Android/i.test(navigator.userAgent);
+  const hasNativePrinterBridge=!!window.ImpastoPrinter?.isAvailable?.();
   const activeOrders=orders.filter(o=>o.status!=="closed"&&o.status!=="cancelled");
   const orderForTable = tableId => activeOrders.find(o=>o.table_id===tableId);
   const currentOrder = (selectedOrder ? orders.find(o=>o.id===selectedOrder) : null) || (selectedTable ? orderForTable(selectedTable.id) : null);
