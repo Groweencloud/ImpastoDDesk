@@ -31,7 +31,7 @@ class MainActivity : Activity() {
         webView.webChromeClient = WebChromeClient()
         webView.addJavascriptInterface(PrinterBridge(), "ImpastoPrinter")
         setContentView(webView)
-        webView.loadUrl("https://impasto-d-desk-git-feature-android-rawbt-e7cfc6-criscino04-5573.vercel.app")
+        webView.loadUrl("https://impasto-d-desk-jeij8tmp3-criscino04-5573.vercel.app")
     }
 
     inner class PrinterBridge {
