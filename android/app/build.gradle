@@ -2,6 +2,7 @@ plugins {
     id 'com.android.application'
     id 'org.jetbrains.kotlin.android'
 }
+// Native Android WebView host for ImpastoDesk + RawBT.
 android {
     namespace 'it.impasto.deskprinter'
     compileSdk 35
