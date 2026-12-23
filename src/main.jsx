@@ -141,7 +141,7 @@ function App() {
   },[profile]);
 
   useEffect(()=>{
-    if(profile?.role!=="kitchen" || !autoPrintEnabled || !/Android/i.test(navigator.userAgent)) return;
+    if(!profile || !autoPrintEnabled || !/Android/i.test(navigator.userAgent)) return;
     let alive=true;
     const pending=new Map();
     let printQueue=Promise.resolve();
