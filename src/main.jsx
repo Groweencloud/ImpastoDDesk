@@ -60,6 +60,7 @@ function App() {
   const [editingPriceValue,setEditingPriceValue] = useState("");
   const [ticketPreview,setTicketPreview] = useState(null);
   const [ticketPdfUrl,setTicketPdfUrl] = useState("");
+  const [autoPrintEnabled,setAutoPrintEnabled] = useState(false);
 
   useEffect(()=>{
     supabase.auth.getSession().then(({data})=>setSession(data.session));
@@ -96,14 +97,15 @@ function App() {
   const refresh = async (showLoading=true) => {
     if(!profile) return;
     if(showLoading)setLoading(true);
-    const [t,c,p,o,pay,closed,ledger] = await Promise.all([
+    const [t,c,p,o,pay,closed,ledger,restaurant] = await Promise.all([
       supabase.from("dining_tables").select("*").eq("restaurant_id",restaurantId).eq("is_active",true).order("table_number"),
       supabase.from("menu_categories").select("*").eq("restaurant_id",restaurantId).eq("is_active",true).order("sort_order"),
       supabase.from("menu_items").select("*").eq("restaurant_id",restaurantId).eq("is_active",true).order("sort_order"),
       supabase.from("orders").select("*").eq("restaurant_id",restaurantId).in("status",["open","in_kitchen","ready","served"]).order("opened_at"),
       supabase.from("payments").select("*").eq("restaurant_id",restaurantId).order("paid_at"),
       supabase.from("orders").select("*,dining_tables(table_number)").eq("restaurant_id",restaurantId).eq("status","closed").order("closed_at",{ascending:false}),
-      supabase.from("daily_closings").select("*").eq("restaurant_id",restaurantId).order("business_date",{ascending:false})
+      supabase.from("daily_closings").select("*").eq("restaurant_id",restaurantId).order("business_date",{ascending:false}),
+      supabase.from("restaurants").select("auto_print_enabled").eq("id",restaurantId).maybeSingle()
     ]);
     const orderIds=[...new Set([...(o.data||[]),...(closed.data||[])].map(order=>order.id))];
     const itemResults=await Promise.all(orderIds.map(orderId=>
@@ -116,6 +118,7 @@ function App() {
     };
     const errors=[t,c,p,o,i,pay,closed,ledger].filter(x=>x.error);
     if(errors.length) setNotice(errors[0].error.message);
+    if(restaurant.data)setAutoPrintEnabled(!!restaurant.data.auto_print_enabled);
     setTables(t.data||[]);setCategories(c.data||[]);setProducts(p.data||[]);
     setOrders(o.data||[]);setItems(i.data||[]);setPayments(pay.data||[]);setClosedOrders(closed.data||[]);setDailyClosings(ledger.data||[]);
     if(profile.role==="admin"){const staff=await supabase.from("staff_profiles").select("*").eq("restaurant_id",restaurantId).order("display_name");setStaffProfiles(staff.data||[]);}
@@ -132,10 +135,94 @@ function App() {
       .on("postgres_changes",{event:"*",schema:"public",table:"order_items"},refresh)
       .on("postgres_changes",{event:"*",schema:"public",table:"menu_items"},refresh)
       .on("postgres_changes",{event:"*",schema:"public",table:"menu_categories"},refresh)
+      .on("postgres_changes",{event:"UPDATE",schema:"public",table:"restaurants",filter:`id=eq.${restaurantId}`},payload=>setAutoPrintEnabled(!!payload.new?.auto_print_enabled))
       .subscribe();
     return ()=>{supabase.removeChannel(channel);};
   },[profile]);
 
+  useEffect(()=>{
+    if(!profile || !autoPrintEnabled || typeof window.ImpastoPrinter?.print!=="function") return;
+    let alive=true;
+    const pending=new Map();
+    let printQueue=Promise.resolve();
+    const channel=supabase.channel("impastodesk-rawbt-auto-print")
+      .on("postgres_changes",{
+        event:"INSERT",schema:"public",table:"order_items",
+        filter:`restaurant_id=eq.${restaurantId}`
+      },({new:row})=>{
+        if(!alive || !row?.order_id || !row?.sent_at) return;
+        const key=row.order_id+":"+row.sent_at;
+        if(pending.has(key)) clearTimeout(pending.get(key));
+        const timer=setTimeout(()=>{
+          pending.delete(key);
+          printQueue=printQueue.then(async()=>{
+            if(!alive) return;
+            const printedKey="impastodesk_printed_batches";
+            let printed=[];
+            try{printed=JSON.parse(localStorage.getItem(printedKey)||"[]");}catch{printed=[];}
+            if(printed.includes(key)) return;
+            const [{data:batch,error:batchError},{data:order,error:orderError}]=await Promise.all([
+              supabase.from("order_items").select("*").eq("restaurant_id",restaurantId).eq("order_id",row.order_id).eq("sent_at",row.sent_at).order("created_at"),
+              supabase.from("orders").select("opened_by_name,dining_tables(table_number)").eq("id",row.order_id).maybeSingle()
+            ]);
+            if(batchError) throw batchError;
+            if(orderError) throw orderError;
+            if(!batch?.length || !alive) return;
+            const tableNumber=order?.dining_tables?.table_number ?? "—";
+            const lines=[
+              "IMPASTO - CUCINA",
+              "TAVOLO "+tableNumber,
+              new Date(row.sent_at).toLocaleString("it-IT",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"}),
+              "Cameriere: "+(order?.opened_by_name||"—"),
+              "--------------------------------"
+            ];
+            batch.forEach(item=>{
+              lines.push(String(item.quantity)+" x "+(item.item_name||""));
+              if(item.notes) lines.push("NOTE: "+item.notes);
+              lines.push("");
+            });
+            lines.push("--------------------------------","NUOVA COMANDA","","","");
+            const bytes=new TextEncoder().encode(lines.join("\n"));
+            let binary="";
+            bytes.forEach(byte=>{binary+=String.fromCharCode(byte);});
+            const base64=btoa(binary);
+            printed=[...printed.filter(value=>value!==key),key].slice(-100);
+            localStorage.setItem(printedKey,JSON.stringify(printed));
+            window.ImpastoPrinter.print(base64);
+            await new Promise(resolve=>setTimeout(resolve,1400));
+          }).catch(error=>console.error("ImpastoDesk stampa automatica:",error));
+        },900);
+        pending.set(key,timer);
+      })
+      .subscribe();
+    return ()=>{
+      alive=false;
+      pending.forEach(timer=>clearTimeout(timer));
+      pending.clear();
+      supabase.removeChannel(channel);
+    };
+  },[profile,autoPrintEnabled]);
+
+  const testRawBt=()=>{
+    const testText="IMPASTO - TEST STAMPA\\nCollegamento RawBT OK\\n\\n\\n";
+    const bytes=new TextEncoder().encode(testText);
+    let binary="";
+    bytes.forEach(byte=>{binary+=String.fromCharCode(byte);});
+    const base64=btoa(binary);
+    if(typeof window.ImpastoPrinter?.print==="function") window.ImpastoPrinter.print(base64);
+  };
+  const toggleAutoPrint=async()=>{
+    if(!isAdmin)return;
+    const next=!autoPrintEnabled;
+    setLoading(true);
+    const {error}=await supabase.from("restaurants").update({auto_print_enabled:next}).eq("id",restaurantId);
+    setLoading(false);
+    if(error){setNotice("Impossibile aggiornare la stampa automatica: "+error.message);return;}
+    setAutoPrintEnabled(next);
+    setNotice(next?"Stampa automatica attivata per tutto il ristorante.":"Stampa automatica disattivata per tutto il ristorante.");
+  };
+
+  const hasNativePrinterBridge=typeof window.ImpastoPrinter?.print==="function";
   const activeOrders=orders.filter(o=>o.status!=="closed"&&o.status!=="cancelled");
   const orderForTable = tableId => activeOrders.find(o=>o.table_id===tableId);
   const currentOrder = (selectedOrder ? orders.find(o=>o.id===selectedOrder) : null) || (selectedTable ? orderForTable(selectedTable.id) : null);
@@ -255,8 +342,8 @@ function App() {
       if(error)throw new Error("Salvataggio prodotti: "+error.message);
 
       setCart([]);
-      setTicketPreview({tableNumber,lines:ticketLines,waiterName,sentAt});
-      setNotice("Comanda inviata in cucina. Puoi stampare il promemoria oppure continuare senza stampare.");
+      if(autoPrintEnabled){setTicketPreview(null);setNotice("Comanda inviata in cucina. La stampa automatica è attiva sul tablet della cucina.");}
+      else {setTicketPreview({tableNumber,lines:ticketLines,waiterName,sentAt});setNotice("Comanda inviata in cucina. Puoi stampare il promemoria oppure continuare senza stampare.");}
       refresh(false).catch(error=>setNotice("Comanda inviata. Aggiornamento tavoli non riuscito: "+(error?.message||"riprova.")));
     } catch(error) {
       setNotice("Invio non completato ("+stage+"): "+(error?.message||"errore imprevisto"));
@@ -540,11 +627,11 @@ function App() {
       <div className="sidebar-bottom"><div className="user-chip"><div className="avatar">{(profile.display_name||"U").slice(0,1).toUpperCase()}</div><div><b>{profile.display_name||session.user.email}</b><span>{roleNames[profile.role]}</span></div></div><button className="nav-item" onClick={logout}><LogOut size={18}/>Esci</button></div>
     </aside>
     <main className="main">
-      <header className="topbar"><div><div className="eyebrow">IMPASTO · GESTIONE RISTORANTE</div><h2>{active==="tables"?"Tavoli e ordini":active==="kitchen"?"Pass cucina":active==="staff"?"Gestione staff":active==="cash"?"Storico pagamenti":"Menu e ordinazioni"}</h2></div><div className="top-actions"><span className="live-pill"><i/> Sincronizzato</span><button className="icon-btn" onClick={refresh} title="Aggiorna"><RefreshCw size={17}/></button><div className="avatar">{(profile.display_name||"U").slice(0,1).toUpperCase()}</div></div></header>
+      <header className="topbar"><div><div className="eyebrow">IMPASTO · GESTIONE RISTORANTE</div><h2>{active==="tables"?"Tavoli e ordini":active==="kitchen"?"Pass cucina":active==="staff"?"Gestione staff":active==="cash"?"Storico pagamenti":active==="settings"?"Impostazioni":"Menu e ordinazioni"}</h2></div><div className="top-actions"><span className="live-pill"><i/> Sincronizzato</span><button className="icon-btn" onClick={refresh} title="Aggiorna"><RefreshCw size={17}/></button><div className="avatar">{(profile.display_name||"U").slice(0,1).toUpperCase()}</div></div></header>
       {notice&&<div className="notice" onClick={()=>setNotice("")}><span>{notice}</span><button><X size={14}/></button></div>}
       {active==="tables"&&<div className="content-grid">
         <section className="panel tables-panel"><div className="section-head"><div><h3>{profile.role==="waiter"?"Seleziona un tavolo":"Situazione sala"}</h3><p className="muted">Seleziona un tavolo per aprire il conto e gestire le comande.</p></div><span className="count-chip">{tables.length} tavoli</span></div>
-          {isAdmin&&<div className="table-admin-actions"><button className="secondary compact" onClick={()=>{setDraft({table_number:tables.length+1,seats:4});setModal("table");}}><Plus size={14}/> Nuovo tavolo</button></div>}
+          {isAdmin&&<><div className="table-admin-actions"><button className="secondary compact" onClick={()=>{setDraft({table_number:tables.length+1,seats:4});setModal("table");}}><Plus size={14}/> Nuovo tavolo</button></div><div className="settings-card" style={{marginTop:14,marginBottom:14}}><div><b>Stampa automatica in cucina</b><p className="muted">Attiva per inoltrare automaticamente al tablet Android le comande inviate dai camerieri. Il tablet deve restare acceso con RawBT configurato.</p><span className={autoPrintEnabled?"status-ok":"status-muted"}>{autoPrintEnabled?"Attiva per tutto il ristorante":"Disattivata"}</span></div><div style={{display:"flex",gap:8,flexWrap:"wrap"}}>{hasNativePrinterBridge&&<button className="secondary compact" onClick={testRawBt}>Prova collegamento stampante</button>}<button className={autoPrintEnabled?"secondary":"primary"} disabled={loading} onClick={toggleAutoPrint}>{autoPrintEnabled?"Disattiva":"Attiva stampa automatica"}</button></div></div></>}
           <div className="legend"><span><i className="free"/>Libero</span><span><i className="busy"/>Occupato</span><span><i className="ready"/>Pronto</span></div>
           <div className="table-grid">{tables.map(t=>{const o=orderForTable(t.id);const its=o?items.filter(i=>i.order_id===o.id&&i.kitchen_status!=="cancelled"):[];const ready=its.length>0&&its.every(i=>i.kitchen_status==="ready"||i.kitchen_status==="served");return <div className={`table-wrap ${selectedTable?.id===t.id?"selected":""}`} key={t.id}><button className={`table-tile ${o?(ready?"is-ready":"is-busy"):"is-free"}`} onClick={()=>openTable(t)}><span className="table-icon"><Utensils size={18}/></span><b>{t.table_number}</b><span className="table-state">{o?ready?"Pronto":"Occupato":"Libero"}</span>{o&&<span className="table-sum">{money(its.reduce((s,i)=>s+i.unit_price*i.quantity,0))}</span>}</button>{isAdmin&&<div className="table-tools"><button onClick={()=>{setDraft({...t});setModal("table-edit");}}><Pencil size={12}/></button><button onClick={()=>deactivateTable(t)}><Trash2 size={12}/></button></div>}</div>})}</div>
         </section>
@@ -561,6 +648,7 @@ function App() {
           </>}
         </section>
       </div>}
+      {active==="settings"&&isAdmin&&<div className="panel menu-panel"><div className="section-head"><div><h3>Impostazioni di stampa</h3><p className="muted">Controlla la stampa automatica delle comande per tutto il ristorante.</p></div></div><div className="settings-card"><div><b>Stampa automatica in cucina</b><p className="muted">Quando è attiva, ogni comanda inviata da un cameriere viene inoltrata dal tablet Android della cucina a RawBT e stampata sulla NETUM NT-806. I camerieri non devono selezionare la stampante.</p><span className={autoPrintEnabled?"status-ok":"status-muted"}>{autoPrintEnabled?"Attiva per tutto il ristorante":"Disattivata"}</span></div><button className={autoPrintEnabled?"secondary":"primary"} disabled={loading} onClick={toggleAutoPrint}>{autoPrintEnabled?"Disattiva stampa automatica":"Attiva stampa automatica"}</button></div><p className="tiny muted">Il tablet della cucina deve restare acceso, collegato alla rete IMPASTO e con RawBT installato.</p></div>}
       {active==="staff"&&isAdmin&&<div className="panel menu-panel"><div className="section-head"><div><h3>Richieste e account del personale</h3><p className="muted">I dipendenti si registrano con email e password. Solo dopo la tua approvazione possono entrare.</p></div><button className="secondary" onClick={()=>{setAdminEmail("");setAdminName("");setModal("admin");}}><Plus size={15}/> Nuovo amministratore</button></div><div className="staff-admin-list">{staffProfiles.filter(person=>person.approval_status!=="revoked"&&(person.email||person.auth_user_id)).map(person=><div className="staff-admin-row" key={person.id}><div><b>{person.display_name}</b><span>{person.role==="waiter"?"Cameriere":"Cucina"} · {person.email||"Email non disponibile"} · {person.approval_status==="pending"?"In attesa":person.approval_status==="approved"&&person.is_active?"Approvato":"Accesso revocato"}</span></div><div className="inline-actions">{person.approval_status==="pending"&&<button className="primary compact" onClick={()=>approveStaff(person)}>Approva</button>}{person.approval_status==="approved"&&person.is_active&&<button className="icon-btn danger-ghost" title="Revoca accesso" onClick={()=>deactivateStaff(person)}><Trash2 size={15}/></button>}</div></div>)}{staffProfiles.filter(person=>person.approval_status!=="revoked"&&(person.email||person.auth_user_id)).length===0&&<div className="empty-inline">Nessuna richiesta di registrazione al momento.</div>}</div></div>}
       {active==="cash"&&(isAdmin||profile.role==="cashier")&&<div className="cash-page"><div className="cash-summary-grid"><div className="cash-total-card"><span>Incasso complessivo · tutti i tavoli</span><strong>{money(payments.reduce((sum,p)=>sum+Number(p.amount),0))}</strong><small>Totale storico di tutti i pagamenti registrati</small></div><div className="cash-method-card"><span>Incasso di oggi</span><b>{money(payments.filter(p=>new Date(p.paid_at).toDateString()===new Date().toDateString()).reduce((sum,p)=>sum+Number(p.amount),0))}</b></div><div className="cash-method-card"><span>Scontrini saldati</span><b>{closedOrders.filter(o=>payments.some(p=>p.order_id===o.id)).length}</b></div><div className="cash-method-card"><span>Media per scontrino</span><b>{money(closedOrders.filter(o=>payments.some(p=>p.order_id===o.id)).length?payments.reduce((sum,p)=>sum+Number(p.amount),0)/closedOrders.filter(o=>payments.some(p=>p.order_id===o.id)).length:0)}</b></div></div><section className="panel ledger-calendar"><div className="section-head"><div><h3>Calendario contabile</h3><p className="muted">Gli incassi si accumulano durante il giorno. A fine servizio chiudi la giornata per fissare il saldo nel calendario.</p></div><div className="inline-actions"><button className="primary" onClick={closeDay} disabled={loading||dailyClosings.some(d=>d.business_date===new Date().toLocaleDateString("en-CA"))}>{dailyClosings.some(d=>d.business_date===new Date().toLocaleDateString("en-CA"))?"Giornata chiusa":"Chiudi la giornata"}</button>{isAdmin&&dailyClosings.some(d=>d.business_date===selectedLedgerDate)&&<button className="secondary" onClick={reopenDay} disabled={loading}>Riapri giornata</button>}</div></div><div className="ledger-month-nav"><button className="secondary compact" onClick={()=>setCalendarMonth(m=>new Date(m.getFullYear(),m.getMonth()-1,1))}>‹</button><b>{calendarMonth.toLocaleDateString("it-IT",{month:"long",year:"numeric"})}</b><button className="secondary compact" onClick={()=>setCalendarMonth(m=>new Date(m.getFullYear(),m.getMonth()+1,1))}>›</button></div><div className="ledger-grid">{["Lun","Mar","Mer","Gio","Ven","Sab","Dom"].map(d=><span className="ledger-weekday" key={d}>{d}</span>)}{Array.from({length:(calendarMonth.getDay()+6)%7},(_,i)=><span className="ledger-empty" key={"e"+i}/>)}{Array.from({length:new Date(calendarMonth.getFullYear(),calendarMonth.getMonth()+1,0).getDate()},(_,i)=>{const day=i+1;const date=`${calendarMonth.getFullYear()}-${String(calendarMonth.getMonth()+1).padStart(2,"0")}-${String(day).padStart(2,"0")}`;const entry=dailyClosings.find(d=>d.business_date===date);return <button key={date} className={`ledger-day ${entry?"has-closing":""} ${selectedLedgerDate===date?"selected":""}`} onClick={()=>setSelectedLedgerDate(date)}><b>{day}</b>{entry&&<small>{money(entry.total_amount)}</small>}</button>})}</div>{(()=>{const entry=dailyClosings.find(d=>d.business_date===selectedLedgerDate);const isToday=selectedLedgerDate===new Date().toLocaleDateString("en-CA");const live=payments.filter(p=>new Date(p.paid_at).toLocaleDateString("en-CA")===selectedLedgerDate);const sum=live.reduce((a,p)=>a+Number(p.amount),0);const cash=live.filter(p=>p.method==="cash").reduce((a,p)=>a+Number(p.amount),0);const card=live.filter(p=>p.method==="card").reduce((a,p)=>a+Number(p.amount),0);const other=live.filter(p=>!["cash","card"].includes(p.method)).reduce((a,p)=>a+Number(p.amount),0);return <div className="ledger-selected"><div className="ledger-selected-head"><b>{new Date(selectedLedgerDate+"T12:00:00").toLocaleDateString("it-IT",{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</b><span className={entry?"ledger-status-closed":"ledger-status-open"}>{entry?"Giornata chiusa":isToday?"In corso":"Nessuna chiusura registrata"}</span></div><div className="ledger-totals"><div><span>Totale</span><b>{money(entry?.total_amount??sum)}</b></div><div><span>Contanti</span><b>{money(entry?.cash_amount??cash)}</b></div><div><span>Carta</span><b>{money(entry?.card_amount??card)}</b></div><div><span>Altro</span><b>{money(entry?.other_amount??other)}</b></div></div><small>{entry?`Chiusura registrata il ${new Date(entry.closed_at).toLocaleString("it-IT")}`:`${live.length} pagamenti registrati · ${isToday?"saldo provvisorio della giornata corrente":"nessuna chiusura salvata per questa data"}`}</small></div>})()}</section><section className="panel cash-transactions"><div className="section-head"><div><h3>Storico scontrini</h3><p className="muted">Apri ogni pagamento per rivedere prodotti, quantità, prezzi e note dell’ordine.</p></div><span className="count-chip">{closedOrders.filter(o=>payments.some(p=>p.order_id===o.id)).length} conti saldati</span></div><div className="cash-table">{closedOrders.filter(o=>payments.some(p=>p.order_id===o.id)).map(order=>{const receiptPayments=payments.filter(p=>p.order_id===order.id);const receiptTotal=receiptPayments.reduce((sum,p)=>sum+Number(p.amount),0);const lastPaid=receiptPayments.reduce((latest,p)=>!latest||new Date(p.paid_at)>new Date(latest.paid_at)?p:latest,null);const receiptItems=items.filter(i=>i.order_id===order.id&&i.kitchen_status!=="cancelled");const isOpen=expandedReceipt===order.id;const methodLabel={cash:"Contanti",card:"Carta",other:"Altro"};return <div className="receipt-entry" key={order.id}><div className="cash-row"><div><b>Scontrino · Tavolo {order.dining_tables?.table_number||"—"}</b><span>{new Date(lastPaid?.paid_at||order.closed_at).toLocaleString("it-IT",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"})} · {receiptPayments.map(p=>methodLabel[p.method]||p.method).join(" + ")}</span></div><div className="receipt-row-end"><strong>{money(receiptTotal)}</strong><button className="secondary compact" onClick={()=>setExpandedReceipt(isOpen?null:order.id)}>{isOpen?"Chiudi":"Dettagli"}</button>{isAdmin&&<button className="icon-btn danger-ghost" title="Elimina scontrino e incasso" aria-label="Elimina scontrino e incasso" disabled={loading} onClick={()=>deleteReceipt(order,receiptTotal)}><Trash2 size={15}/></button>}</div></div>{isOpen&&<div className="receipt-detail"><div className="receipt-detail-title">Dettaglio ordine</div>{receiptItems.map(item=><div className="receipt-line" key={item.id}><div><b>{item.quantity} × {item.item_name}</b>{item.notes&&<span>{item.notes}</span>}</div><strong>{money(Number(item.unit_price)*Number(item.quantity))}</strong></div>)}<div className="receipt-total"><span>Totale scontrino</span><b>{money(receiptTotal)}</b></div><div className="receipt-payment-times">{receiptPayments.map(payment=><span key={payment.id}>Saldato il {new Date(payment.paid_at).toLocaleString("it-IT",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"})} · {methodLabel[payment.method]||payment.method}: <b>{money(payment.amount)}</b></span>)}</div></div>}</div>})}{closedOrders.filter(o=>payments.some(p=>p.order_id===o.id)).length===0&&<div className="empty-inline">Non ci sono ancora pagamenti completati.</div>}</div></section></div>}
       {active==="menu"&&<div className="panel menu-panel"><div className="section-head"><div><h3>Menu digitale</h3><p className="muted">Categorie e prodotti sono modificabili. Le rimozioni li nascondono dal menu senza cancellare lo storico.</p></div>{isAdmin&&<div className="inline-actions"><button className="secondary" onClick={()=>{setDraft({});setModal("category");}}><Plus size={15}/> Categoria</button><button className="primary" onClick={()=>{setDraft({category_id:categories[0]?.id||"",price:""});setModal("product");}}><Plus size={15}/> Prodotto</button></div>}</div>
@@ -569,7 +657,7 @@ function App() {
         {canTakeOrders&&<div className="mobile-order-dock"><div className="dock-summary"><b>{cart.reduce((s,x)=>s+x.quantity,0)} prodotti</b><span>{selectedTable?"Tavolo "+selectedTable.table_number:"Seleziona un tavolo"}</span><strong>{money(cart.reduce((s,x)=>s+x.price*x.quantity,0))}</strong></div><div className="dock-actions">{!selectedTable?<button className="secondary full" onClick={()=>setActive("tables")}>Scegli tavolo</button>:<button className="primary full" disabled={!cart.length||loading} onClick={sendOrder}><Send size={16}/> Invia in cucina</button>}</div></div>}
         {profile.role!=="waiter"&&<div className="category-manage"><b>Categorie</b>{sortedCategories.map(c=><span className="category-manage-chip" key={c.id}>{c.name}{isAdmin&&<button title={`Modifica ${c.name}`} aria-label={`Modifica categoria ${c.name}`} onClick={()=>{setDraft({id:c.id,name:c.name});setModal("category-edit");}}><Pencil size={12}/></button>}<button title={`Rimuovi ${c.name}`} onClick={()=>removeCategory(c)}><X size={12}/></button></span>)}</div>}
       </div>}
-      {active==="kitchen"&&<div className="kitchen-wrap"><div className="section-head"><div><h3>Comande da preparare</h3><p className="muted">Le nuove ordinazioni arrivano automaticamente da tutti i dispositivi.</p></div><span className="count-chip">{activeOrders.filter(o=>["open","in_kitchen","ready"].includes(o.status)).length} tavoli attivi</span></div>
+      {active==="kitchen"&&<div className="kitchen-wrap"><div className="section-head"><div><h3>Comande da preparare</h3><p className="muted">Le nuove ordinazioni arrivano automaticamente da tutti i dispositivi.</p></div><div className="inline-actions">{isAndroidDevice&&autoPrintEnabled&&<span className="live-pill"><i/> Stampa automatica attiva</span>}<span className="count-chip">{activeOrders.filter(o=>["open","in_kitchen","ready"].includes(o.status)).length} tavoli attivi</span></div></div>
         <div className="kitchen-columns">{activeOrders.filter(o=>items.some(i=>i.order_id===o.id&&i.sent_at&&!["ready","served","cancelled"].includes(i.kitchen_status))).map(o=>{const t=tables.find(x=>x.id===o.table_id);const its=items.filter(i=>i.order_id===o.id&&i.sent_at&&!["ready","served","cancelled"].includes(i.kitchen_status));return <article className="ticket" key={o.id}><div className="ticket-head"><div><span className="eyebrow">COMANDA</span><h3>Tavolo {t?.table_number||"—"}</h3></div><span className="ticket-time"><Clock3 size={14}/>{new Date(its[0]?.sent_at||o.opened_at).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"})}</span></div><div className="ticket-items"><div className="ticket-waiter">Cameriere: {o.opened_by_name||"—"}</div>{its.map(i=><div className="ticket-item" key={i.id}><div><b>{i.quantity} × {i.item_name}</b>{i.added_by_name&&<span className="ticket-note">Inserito da {i.added_by_name}</span>}{i.notes&&<span className="ticket-note">{i.notes}</span>}</div><select value={i.kitchen_status} onChange={e=>updateKitchen(i,e.target.value)}><option value="pending">Da fare</option><option value="preparing">In preparazione</option><option value="ready">Pronto</option></select></div>)}</div><div className="ticket-footer"><span>{its.length} piatti da completare</span><button className="primary compact" onClick={()=>completeKitchenOrder(o.id)}>Comanda completata <Check size={14}/></button></div></article>})}{activeOrders.filter(o=>items.some(i=>i.order_id===o.id&&i.sent_at&&!["ready","served","cancelled"].includes(i.kitchen_status))).length===0&&<div className="empty-state wide"><div className="empty-icon"><ChefHat size={28}/></div><h3>Nessuna comanda in attesa</h3><p>Quando un cameriere invia un ordine, comparirà qui automaticamente.</p></div>}</div>
       </div>}
     </main>
