@@ -1,4 +1,5 @@
 name: Build ImpastoDesk Android Printer
+# Builds the native WebView bridge used for RawBT auto-print.
 on:
   workflow_dispatch:
   push:
