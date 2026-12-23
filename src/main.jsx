@@ -60,6 +60,7 @@ function App() {
   const [editingPriceValue,setEditingPriceValue] = useState("");
   const [ticketPreview,setTicketPreview] = useState(null);
   const [ticketPdfUrl,setTicketPdfUrl] = useState("");
+  const [autoPrintEnabled,setAutoPrintEnabled] = useState(()=>{try{return localStorage.getItem("impastodesk_auto_print")==="true";}catch{return false;}});
 
   useEffect(()=>{
     supabase.auth.getSession().then(({data})=>setSession(data.session));
@@ -135,6 +136,76 @@ function App() {
       .subscribe();
     return ()=>{supabase.removeChannel(channel);};
   },[profile]);
+
+  useEffect(()=>{
+    if(profile?.role!=="kitchen" || !autoPrintEnabled || !/Android/i.test(navigator.userAgent)) return;
+    let alive=true;
+    const pending=new Map();
+    let printQueue=Promise.resolve();
+    const channel=supabase.channel("impastodesk-rawbt-auto-print")
+      .on("postgres_changes",{
+        event:"INSERT",schema:"public",table:"order_items",
+        filter:`restaurant_id=eq.${restaurantId}`
+      },({new:row})=>{
+        if(!alive || !row?.order_id || !row?.sent_at) return;
+        const key=row.order_id+":"+row.sent_at;
+        if(pending.has(key)) clearTimeout(pending.get(key));
+        const timer=setTimeout(()=>{
+          pending.delete(key);
+          printQueue=printQueue.then(async()=>{
+            if(!alive) return;
+            const printedKey="impastodesk_printed_batches";
+            let printed=[];
+            try{printed=JSON.parse(localStorage.getItem(printedKey)||"[]");}catch{printed=[];}
+            if(printed.includes(key)) return;
+            const [{data:batch,error:batchError},{data:order,error:orderError}]=await Promise.all([
+              supabase.from("order_items").select("*").eq("restaurant_id",restaurantId).eq("order_id",row.order_id).eq("sent_at",row.sent_at).order("created_at"),
+              supabase.from("orders").select("opened_by_name,dining_tables(table_number)").eq("id",row.order_id).maybeSingle()
+            ]);
+            if(batchError) throw batchError;
+            if(orderError) throw orderError;
+            if(!batch?.length || !alive) return;
+            const tableNumber=order?.dining_tables?.table_number ?? "—";
+            const lines=[
+              "IMPASTO - CUCINA",
+              "TAVOLO "+tableNumber,
+              new Date(row.sent_at).toLocaleString("it-IT",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"}),
+              "Cameriere: "+(order?.opened_by_name||"—"),
+              "--------------------------------"
+            ];
+            batch.forEach(item=>{
+              lines.push(String(item.quantity)+" x "+(item.item_name||""));
+              if(item.notes) lines.push("NOTE: "+item.notes);
+              lines.push("");
+            });
+            lines.push("--------------------------------","NUOVA COMANDA","","","");
+            const bytes=new TextEncoder().encode(lines.join("\n"));
+            let binary="";
+            bytes.forEach(byte=>{binary+=String.fromCharCode(byte);});
+            const base64=btoa(binary);
+            printed=[...printed.filter(value=>value!==key),key].slice(-100);
+            localStorage.setItem(printedKey,JSON.stringify(printed));
+            window.location.href="intent:base64,"+base64+"#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;";
+            await new Promise(resolve=>setTimeout(resolve,1400));
+          }).catch(error=>console.error("ImpastoDesk stampa automatica:",error));
+        },900);
+        pending.set(key,timer);
+      })
+      .subscribe();
+    return ()=>{
+      alive=false;
+      pending.forEach(timer=>clearTimeout(timer));
+      pending.clear();
+      supabase.removeChannel(channel);
+    };
+  },[profile,autoPrintEnabled]);
+
+  const toggleAutoPrint=()=>{
+    const next=!autoPrintEnabled;
+    try{localStorage.setItem("impastodesk_auto_print",String(next));}catch{}
+    setAutoPrintEnabled(next);
+    setNotice(next?"Stampa automatica attivata su questo tablet.":"Stampa automatica disattivata.");
+  };
 
   const activeOrders=orders.filter(o=>o.status!=="closed"&&o.status!=="cancelled");
   const orderForTable = tableId => activeOrders.find(o=>o.table_id===tableId);
@@ -569,7 +640,7 @@ function App() {
         {canTakeOrders&&<div className="mobile-order-dock"><div className="dock-summary"><b>{cart.reduce((s,x)=>s+x.quantity,0)} prodotti</b><span>{selectedTable?"Tavolo "+selectedTable.table_number:"Seleziona un tavolo"}</span><strong>{money(cart.reduce((s,x)=>s+x.price*x.quantity,0))}</strong></div><div className="dock-actions">{!selectedTable?<button className="secondary full" onClick={()=>setActive("tables")}>Scegli tavolo</button>:<button className="primary full" disabled={!cart.length||loading} onClick={sendOrder}><Send size={16}/> Invia in cucina</button>}</div></div>}
         {profile.role!=="waiter"&&<div className="category-manage"><b>Categorie</b>{sortedCategories.map(c=><span className="category-manage-chip" key={c.id}>{c.name}{isAdmin&&<button title={`Modifica ${c.name}`} aria-label={`Modifica categoria ${c.name}`} onClick={()=>{setDraft({id:c.id,name:c.name});setModal("category-edit");}}><Pencil size={12}/></button>}<button title={`Rimuovi ${c.name}`} onClick={()=>removeCategory(c)}><X size={12}/></button></span>)}</div>}
       </div>}
-      {active==="kitchen"&&<div className="kitchen-wrap"><div className="section-head"><div><h3>Comande da preparare</h3><p className="muted">Le nuove ordinazioni arrivano automaticamente da tutti i dispositivi.</p></div><span className="count-chip">{activeOrders.filter(o=>["open","in_kitchen","ready"].includes(o.status)).length} tavoli attivi</span></div>
+      {active==="kitchen"&&<div className="kitchen-wrap"><div className="section-head"><div><h3>Comande da preparare</h3><p className="muted">Le nuove ordinazioni arrivano automaticamente da tutti i dispositivi.</p></div><div className="inline-actions">{/Android/i.test(navigator.userAgent)&&<button className={autoPrintEnabled?"primary compact":"secondary compact"} onClick={toggleAutoPrint}>{autoPrintEnabled?"Stampa automatica attiva":"Attiva stampa automatica"}</button>}<span className="count-chip">{activeOrders.filter(o=>["open","in_kitchen","ready"].includes(o.status)).length} tavoli attivi</span></div></div>
         <div className="kitchen-columns">{activeOrders.filter(o=>items.some(i=>i.order_id===o.id&&i.sent_at&&!["ready","served","cancelled"].includes(i.kitchen_status))).map(o=>{const t=tables.find(x=>x.id===o.table_id);const its=items.filter(i=>i.order_id===o.id&&i.sent_at&&!["ready","served","cancelled"].includes(i.kitchen_status));return <article className="ticket" key={o.id}><div className="ticket-head"><div><span className="eyebrow">COMANDA</span><h3>Tavolo {t?.table_number||"—"}</h3></div><span className="ticket-time"><Clock3 size={14}/>{new Date(its[0]?.sent_at||o.opened_at).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"})}</span></div><div className="ticket-items"><div className="ticket-waiter">Cameriere: {o.opened_by_name||"—"}</div>{its.map(i=><div className="ticket-item" key={i.id}><div><b>{i.quantity} × {i.item_name}</b>{i.added_by_name&&<span className="ticket-note">Inserito da {i.added_by_name}</span>}{i.notes&&<span className="ticket-note">{i.notes}</span>}</div><select value={i.kitchen_status} onChange={e=>updateKitchen(i,e.target.value)}><option value="pending">Da fare</option><option value="preparing">In preparazione</option><option value="ready">Pronto</option></select></div>)}</div><div className="ticket-footer"><span>{its.length} piatti da completare</span><button className="primary compact" onClick={()=>completeKitchenOrder(o.id)}>Comanda completata <Check size={14}/></button></div></article>})}{activeOrders.filter(o=>items.some(i=>i.order_id===o.id&&i.sent_at&&!["ready","served","cancelled"].includes(i.kitchen_status))).length===0&&<div className="empty-state wide"><div className="empty-icon"><ChefHat size={28}/></div><h3>Nessuna comanda in attesa</h3><p>Quando un cameriere invia un ordine, comparirà qui automaticamente.</p></div>}</div>
       </div>}
     </main>
