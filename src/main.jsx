@@ -332,12 +332,16 @@ function App() {
       const url=URL.createObjectURL(file);
       setTicketPdfUrl(url);
       try{
-        if(navigator.share&&navigator.canShare&&navigator.canShare({files:[file]})){
-          await navigator.share({files:[file],title:"Comanda cucina"});
+        // Su iPhone apriamo direttamente il pannello Condividi di iOS,
+        // così l'utente può scegliere RW Printer o un'altra app compatibile.
+        const canShareFile = !navigator.canShare || navigator.canShare({files:[file]});
+        if(navigator.share && canShareFile){
+          await navigator.share({files:[file],title:"Comanda cucina",text:"Comanda ImpastoDesk"});
           return;
         }
       }catch(error){
         if(error?.name==="AbortError")return;
+        setNotice("Condivisione non riuscita. Puoi aprire il PDF qui sotto e condividerlo manualmente.");
       }
       // Non forziamo un download invisibile: su iOS installato può essere ignorato.
       // Mostriamo un link esplicito che l'utente può aprire per visualizzare il PDF.
